@@ -10,7 +10,7 @@ def demo_records(today: date) -> list[IPO]:
         dict(name="Demo Harbour Cables", symbol="DEMOHC", board="Mainboard",
              open_date=today - timedelta(days=1), close_date=today + timedelta(days=1),
              price_band_min_inr=124, price_band_max_inr=130, lot_size_shares=110,
-             gmp_inr=12, subscription_times="2.4", qib_times="1.1", retail_times="3.6"),
+             gmp_inr=33, subscription_times="19.67", qib_times=27, nii_times=20, retail_times=12),
         dict(name="Demo Cedar Logistics", symbol="DEMOCL", board="Mainboard",
              open_date=today + timedelta(days=2), close_date=today + timedelta(days=5),
              price_band_min_inr=208, price_band_max_inr=220, lot_size_shares=65),

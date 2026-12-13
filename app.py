@@ -10,6 +10,7 @@ from data_sources.ipo_provider import CREDIT_URL, NAME
 from database.repository import PublicCache
 from ui.dashboard import INDIA, local_time, private_imports, render_watchlist
 from ui.demo import demo_records
+from ui.strategy_settings import strategy_settings
 
 
 @st.cache_resource
@@ -31,10 +32,22 @@ def main():
     st.caption(f"Indian public issues · {today:%d %b %Y} IST")
     st.write("Personal research only. Verify issue details against official filings before applying. "
              "IPO prices can fall and unofficial GMP can be unreliable.")
+    page = st.segmented_control(
+        "Page", ["Dashboard", "IPO analysis", "Compare IPOs", "Settings"],
+        default="Dashboard", key="workspace_page", selection_mode="single",
+    ) or "Dashboard"
+    if page == "Settings":
+        strategy_settings()
+        return
     options = ["Public and session data"] if public_enabled() else []
-    mode = st.radio("Data mode", [*options, "Session data only", "Fictional demo"], horizontal=True)
+    modes = [*options, "Session data only", "Fictional demo"]
+    previous_mode = st.session_state.get("last_data_mode")
+    mode = st.radio("Data mode", modes, index=modes.index(previous_mode) if previous_mode in modes else 0,
+                    horizontal=True, key="data_mode")
+    st.session_state.last_data_mode = mode
     agent = None
     records = []
+    catalog = []
     if mode == "Fictional demo":
         st.warning("Fictional demo. Every company and figure below is invented for testing the dashboard.")
         records = demo_records(today)
@@ -55,19 +68,29 @@ def main():
                     st.warning(result.message + (" Showing the last saved catalog." if result.data else ""))
                 if result.data:
                     records = result.data.records
+                    catalog = result.data.records
                     st.caption(f"Catalog retrieved {local_time(result.fetched_at)}. "
                                "The provider can infer the board when it is absent from the source filing.")
                     if result.data.skipped:
                         st.warning(f"{result.data.skipped} provider rows failed validation.")
                 else:
                     st.info("The public catalog is unavailable. Import a CSV or add an IPO below.")
-        private_imports()
-        records, duplicates = merge_records(records + st.session_state.private_ipos)
+        if page == "Dashboard":
+            private_imports()
+        records, duplicates = merge_records(records + st.session_state.get("private_ipos", []))
         if duplicates:
             st.caption(f"Combined {duplicates} duplicate rows using matching issue identifiers.")
-    render_watchlist(records, today, agent, subscription_enabled())
-    st.divider()
-    st.caption("Suitability scores and risk classifications will be added with the analysis engines.")
+    demo = mode == "Fictional demo"
+    if page == "IPO analysis":
+        from ui.analysis import analysis_page
+
+        analysis_page(records, agent, subscription_enabled(), catalog, demo)
+    elif page == "Compare IPOs":
+        from ui.analysis import compare_page
+
+        compare_page(records, agent, subscription_enabled(), catalog, demo)
+    else:
+        render_watchlist(records, today, agent, subscription_enabled())
 
 
 if __name__ == "__main__":

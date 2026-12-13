@@ -1,23 +1,23 @@
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
 from pydantic import ValidationError
 
 from agents.data_agent import DataAgent
+from agents.ipo_analysis import ipo_identity
 from data_sources.import_provider import IMPORT_COLUMNS, import_issue, read_csv, validation_summary
-from data_sources.models import IPO, Source, utc_now
+from data_sources.models import INDIA, IPO, Source, utc_now
 
 
-INDIA = ZoneInfo("Asia/Kolkata")
 UNAVAILABLE = "Unavailable"
 FIELD_LABELS = {
     "name": "Company", "symbol": "Symbol", "board": "Board", "industry": "Industry",
     "sector": "Sector", "open_date": "Opens", "close_date": "Closes",
     "allotment_date": "Allotment", "listing_date": "Listing", "price_band_min_inr": "Price band low (₹)",
     "price_band_max_inr": "Price band high (₹)", "issue_price_inr": "Final issue price (₹)",
-    "lot_size_shares": "Shares per lot", "issue_size_cr": "Issue size (₹ crore)",
+    "lot_size_shares": "Shares per lot", "minimum_application_lots": "Minimum application lots",
+    "issue_size_cr": "Issue size (₹ crore)",
     "fresh_issue_cr": "Fresh issue (₹ crore)", "ofs_cr": "Offer for sale (₹ crore)",
     "registrar": "Registrar", "rhp_url": "Red herring prospectus",
     "subscription_times": "Overall subscription", "qib_times": "QIB subscription",
@@ -49,7 +49,7 @@ def private_imports():
         with csv_tab:
             st.download_button("Download CSV header", ",".join(IMPORT_COLUMNS) + "\n",
                                "ipo-import.csv", "text/csv")
-            upload = st.file_uploader("IPO CSV", type=["csv"])
+            upload = st.file_uploader("IPO CSV", type=["csv"], max_upload_size=2)
             if st.button("Import rows", disabled=upload is None) and upload is not None:
                 records, errors = read_csv(upload.getvalue())
                 st.session_state.private_ipos.extend(records)
@@ -171,6 +171,7 @@ def render_watchlist(records: list[IPO], today: date, agent: DataAgent | None, e
 
 def render_issue(ipo: IPO, agent: DataAgent | None, extra_subscription: bool):
     st.subheader(ipo.name)
+    st.button("Open detailed analysis", on_click=open_analysis, args=(ipo_identity(ipo),))
     if ipo.lot_estimate_inr is not None:
         basis = "final issue price" if ipo.issue_price_inr is not None else "upper price band"
         st.metric(f"One-lot estimate at {basis}", f"₹{ipo.lot_estimate_inr:,.2f}")
@@ -247,3 +248,8 @@ def render_issue(ipo: IPO, agent: DataAgent | None, extra_subscription: bool):
                         for code, label in {"QIB": "QIB", "NII": "NII", "RII": "Retail"}.items():
                             category = item.categories.get(code)
                             st.write(f"{label}: {show_value(category.times if category else None, '×')}")
+
+
+def open_analysis(entity: str):
+    st.session_state.analysis_requested = entity
+    st.session_state.workspace_page = "IPO analysis"

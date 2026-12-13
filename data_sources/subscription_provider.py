@@ -19,6 +19,7 @@ class SubscriptionResponse(BaseModel):
     symbol: str | None
     name: str
     board: str | None
+    status: str | None = None
     as_of: AwareDatetime | None
     basis: Literal["exact", "lower_bound", "bids_only"]
     total_times: NonNegative | None

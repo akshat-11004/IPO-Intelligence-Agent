@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "profit_target_pct": 10,
+  "holding_days": 30,
+  "stop_loss_pct": null,
+  "fixed_charges_inr": 0,
+  "sell_fee_pct": 0,
+  "tax_pct": 0,
+  "desired_net_return_pct": 10,
+  "weights": {"gmp_percent": 20, "gmp_trend": 10, "qib": 15, "nii": 10, "retail": 5, "valuation": 15, "financials": 15, "market": 10},
+  "minimum_coverage": 70,
+  "fit_thresholds": [40, 60, 80],
+  "gmp_percent_thresholds": [5, 10, 15, 20],
+  "gmp_trend_pp_per_day": [0.25, 1],
+  "subscription_thresholds": {"qib": [1, 5, 20], "nii": [1, 5, 15], "retail": [1, 3, 10]},
+  "valuation_thresholds": [10, 30],
+  "financial": {"min_revenue_growth": 5, "min_pat_growth": 5, "min_net_margin": 5, "max_debt_equity": 1.5, "min_roe": 10, "min_roce": 12, "min_customer_share": 30, "high_ofs_share": 70, "min_fresh_share": 20},
+  "market": {"bearish_return": 2, "strongly_bearish_return": 5, "bullish_return": 2, "strongly_bullish_return": 5, "high_volatility": 22, "weak_sector_return": -3, "weak_ipo_median": 0, "recent_ipo_days": 60, "minimum_recent_ipos": 5},
+  "freshness": {"gmp_hours": 48, "subscription_hours": 48, "market_days": 5, "financial_days": 550, "valuation_days": 90}
+}

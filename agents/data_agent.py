@@ -44,6 +44,19 @@ class DataAgent:
             lambda: self.subscription_provider.subscription(symbol, board),
         )
 
+    def detail_at(self, slug: str, as_of: datetime) -> FeedResult[IPODetail]:
+        return self.saved_at(f"detail:{slug}", IPODetail, as_of)
+
+    def subscription_at(self, symbol: str, board: str, as_of: datetime) -> FeedResult[SubscriptionSnapshot]:
+        return self.saved_at(f"subscription:{symbol.upper()}:{board}", SubscriptionSnapshot, as_of)
+
+    def saved_at(self, key: str, model: type[T], as_of: datetime) -> FeedResult[T]:
+        entry = self.cache.at(key, as_of)
+        if entry is None:
+            return FeedResult(None, None)
+        payload, fetched_at = entry
+        return FeedResult(model.model_validate_json(payload), fetched_at)
+
     def load(self, key: str, model: type[T], fetch: Callable[[], T], force=False) -> FeedResult[T]:
         with self.lock:
             now = utc_now()

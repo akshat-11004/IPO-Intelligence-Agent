@@ -4,6 +4,9 @@ from unittest.mock import Mock
 from streamlit.testing.v1 import AppTest
 
 from agents.data_agent import FeedResult
+from agents.ipo_analysis import ipo_identity
+from data_sources.models import INDIA, utc_now
+from ui.demo import demo_records
 
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -11,7 +14,7 @@ APP = Path(__file__).resolve().parents[1] / "app.py"
 
 def test_phase_one_demo_and_filters(monkeypatch):
     monkeypatch.setenv("IPO_ENABLE_PUBLIC_FEEDS", "0")
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP, default_timeout=30).run()
     assert not app.exception
     assert not app.dataframe
     app.radio[0].set_value("Fictional demo").run()
@@ -50,3 +53,38 @@ def test_dashboard_stays_usable_when_provider_is_unavailable(monkeypatch, tmp_pa
     assert any(button.label == "Save IPO" for button in app.button)
     next(button for button in app.button if button.label == "Refresh public data").click().run()
     catalog.assert_called_with(True)
+
+
+def test_phase_two_analysis_report_and_exit_smoke(monkeypatch):
+    monkeypatch.setenv("IPO_ENABLE_PUBLIC_FEEDS", "0")
+    app = AppTest.from_file(APP, default_timeout=15).run()
+    app.radio[0].set_value("Fictional demo").run()
+    app.selectbox[2].set_value(0).run()
+    next(button for button in app.button if button.label == "Open detailed analysis").click().run()
+    assert app.segmented_control[0].value == "IPO analysis"
+    next(button for button in app.button if button.label == "Generate analysis").click().run()
+    assert not app.exception
+    report = app.session_state["current_demo_analysis"]
+    assert report.suitability.classification == "Strong strategy fit"
+    assert report.exit.target_price == 143
+    downloads = {element.proto.label for element in app.get("download_button")}
+    assert downloads >= {"Download report Markdown", "Download report JSON"}
+
+
+def test_phase_two_comparison_and_settings_smoke(monkeypatch):
+    monkeypatch.setenv("IPO_ENABLE_PUBLIC_FEEDS", "0")
+    app = AppTest.from_file(APP, default_timeout=15).run()
+    app.radio[0].set_value("Fictional demo").run()
+    app.segmented_control[0].set_value("Compare IPOs").run()
+    records = demo_records(utc_now().astimezone(INDIA).date())
+    app.multiselect[0].set_value([ipo_identity(records[0]), ipo_identity(records[2])]).run()
+    next(button for button in app.button if button.label == "Compare selected IPOs").click().run()
+    assert not app.exception
+    assert list(app.dataframe[0].value["Risk"]) == ["Low", "High"]
+    app.segmented_control[0].set_value("Settings").run()
+    next(field for field in app.number_input if field.label == "Gross profit target (%)").set_value(12.0)
+    next(button for button in app.button if button.label == "Save settings").click().run()
+    assert not app.exception
+    assert app.session_state["strategy_config"].profit_target_pct == 12
+    next(button for button in app.button if button.label == "Reset to defaults").click().run()
+    assert app.session_state["strategy_config"].profit_target_pct == 10

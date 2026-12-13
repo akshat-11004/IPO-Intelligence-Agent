@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, model_validator
 
@@ -8,6 +9,7 @@ from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, model_validator
 NonNegative = Annotated[Decimal, Field(ge=0)]
 Positive = Annotated[Decimal, Field(gt=0)]
 Board = Literal["Mainboard", "SME", "SSE"]
+INDIA = ZoneInfo("Asia/Kolkata")
 
 
 class Source(BaseModel):
@@ -16,6 +18,7 @@ class Source(BaseModel):
     retrieved_at: AwareDatetime
     observed_at: AwareDatetime | None = None
     snapshot_at: AwareDatetime | None = None
+    page: Annotated[int, Field(ge=1)] | None = None
 
     def freshness(self, now: datetime, max_age: timedelta) -> str:
         stamp = self.observed_at or self.snapshot_at
@@ -41,6 +44,7 @@ class IPOFields(BaseModel):
     price_band_max_inr: Positive | None = None
     issue_price_inr: Positive | None = None
     lot_size_shares: Annotated[int, Field(gt=0)] | None = None
+    minimum_application_lots: Annotated[int, Field(gt=0)] | None = None
     issue_size_cr: Positive | None = None
     fresh_issue_cr: NonNegative | None = None
     ofs_cr: NonNegative | None = None
