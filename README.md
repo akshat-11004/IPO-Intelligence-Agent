@@ -16,6 +16,93 @@ py -3.11 -m venv .venv
 
 Open `http://localhost:8501`. On macOS or Linux, use `python3.11 -m venv .venv` and replace `.\.venv\Scripts\python.exe` with `./.venv/bin/python`.
 
+## Ask the IPO Assistant
+
+Choose **AI Assistant** in Streamlit, or open it from **Ask Agent** on the Dashboard. Issue details offer **Analyse this IPO**. The analysis and comparison views pass their selected issues through **Explain this score**, **Summarise risks**, and **Explain comparison**. The Dashboard can show the latest shortlist from your current chat session.
+
+Type a question directly into chat. For example, ask “What is GMP?” and follow with “How is it calculated?” The **IPO context** selector is optional for general questions. Select an issue or name it in your message to ask about its score, subscription or offer terms.
+
+### Configure Groq on Windows
+
+Groq is the default provider for general chat. It uses the OpenAI-compatible endpoint and defaults to `openai/gpt-oss-20b`. `GROQ_MODEL` is optional. For IPO-specific answers, the assistant uses the existing calculations and data providers. The dashboard, IPO tools and basic definitions remain available if Groq fails or its key is missing. [Groq OpenAI compatibility](https://console.groq.com/docs/openai) · [Default model](https://console.groq.com/docs/model/openai/gpt-oss-20b)
+
+Open PowerShell and set the key for this terminal session. Enter it at the masked prompt.
+
+```powershell
+cd 'D:\IPO Intelligence Agent'
+$groqSecret = Read-Host 'Groq API key' -AsSecureString
+$env:GROQ_API_KEY = [System.Net.NetworkCredential]::new('', $groqSecret).Password
+Remove-Variable groqSecret
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --server.port 8504
+```
+
+Open `http://127.0.0.1:8504`. To choose a different model, set `$env:GROQ_MODEL = 'your-model-id'` before launching. The assistant shows distinct errors for missing keys, rejected credentials, rate limits and timeouts.
+
+You can also use the ignored `.streamlit/secrets.toml` file. On Streamlit Community Cloud, use **Advanced settings → Secrets** during deployment, or **Manage app → Settings → Secrets** for an existing app. Add these top-level keys and replace the placeholder on the server. [Streamlit secrets management](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management)
+
+```toml
+GROQ_API_KEY = "replace-with-your-key"
+GROQ_MODEL = "openai/gpt-oss-20b"
+```
+
+### Open the app from a phone on the same Wi-Fi
+
+Connect both devices to the same trusted Wi-Fi network. Start Streamlit with the command below and use `ipconfig` to find your PC’s Wi-Fi IPv4 address. Open `http://<PC-Wi-Fi-IPv4>:8504` on the phone. If Windows asks for firewall access, allow the app on **Private networks**. Devices that can reach this port can use the app and its configured Groq quota. [Streamlit server configuration](https://docs.streamlit.io/develop/api-reference/configuration/config.toml)
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 0.0.0.0 --server.port 8504
+```
+
+The Groq request includes the current question and recent general chat turns so follow-ups have context. Imported evidence, analyses and provider credentials stay outside the prompt. The assistant shows publication times for subscription figures where the source supplies them. The app’s sources provide offering terms and subscription data. Live traded share prices are unavailable.
+
+### Try the fictional demo
+
+Select **Fictional demo** to try a repeatable conversation.
+
+1. Ask “Which IPOs are currently open?” and “Which upcoming IPO best matches my strategy?”
+2. Ask “Analyse Demo Harbour Cables.” Follow with “Why did it receive that score?” and “Compare it with Demo Cedar Logistics.”
+3. Ask “What are their main risks?” or “What are the risks of the first one?” Expand **Activity and sources** to see the tools and their evidence.
+4. Ask “What if my profit target is 15%?” to calculate a temporary scenario. Ask “Change my profit target to 15%” to change the shared session settings. **Clear chat** clears this mode’s conversation while settings remain available in **Settings**.
+5. Ask “My issue price is ₹500 and I received 30 shares. Calculate my profit if I sell at ₹575.” Expect ₹15,000 invested, ₹2,250 gross profit and 15% gross return. Estimated net profit uses your configured fees and tax.
+6. Ask “What is the probability of earning 10% within 30 days?” The assistant explains that validated predictions are pending.
+
+The same assistant can run in PowerShell without Streamlit. Leave off the question for a conversation, use `/clear` to clear it and `/quit` to exit.
+
+```powershell
+.\.venv\Scripts\python.exe -m agents.cli --demo "Which IPOs are currently open?"
+.\.venv\Scripts\python.exe -m agents.cli --demo
+```
+
+### How the assistant works
+
+Python rules match intents and parameters. Company tokens, symbols and close spelling matches are resolved against the current catalog. If several names match, the assistant asks for clarification. References such as “it,” “both,” or “the first one” use the current conversation. Rules convert the resolved question into a bounded tool plan. The executor checks arguments and results, shares the same analysis between steps, runs independent work concurrently and returns available results when a tool fails. The agent builds its text, tables and charts from tool results and displays source and observation times when available.
+
+Default limits are 750 characters per question, up to five comparison issues, eight shortlist candidates, 22 tool steps, three simultaneous tools per query, and an 18-second tool-execution budget. The shortlist reports its actual screened count and labels incomplete assessments separately. The app keeps the last 12 turns per data mode and keeps uploaded evidence inside the browser session. A tool timeout stops the assistant waiting while existing provider transport timeouts govern any request already in flight.
+
+### Registered tools
+
+| Scope | Tools |
+| --- | --- |
+| IPO catalog | `get_open_ipos`, `get_upcoming_ipos`, `get_recently_listed_ipos`, `search_ipo`, `get_ipo_details`, `refresh_ipo_data` |
+| Demand | `get_gmp_history`, `analyse_gmp`, `get_subscription_data`, `analyse_subscription` |
+| Analysis | `analyse_financials`, `analyse_valuation`, `analyse_market`, `assess_risk`, `calculate_suitability_score`, `analyse_ipo` |
+| Comparison | `compare_ipos`, `rank_ipos`, `explain_suitability_score` |
+| Calculators | `calculate_target_price`, `calculate_profit`, `calculate_net_return`, `calculate_break_even_price`, `calculate_holding_deadline` |
+| Strategy | `get_strategy_config`, `update_strategy_config` |
+
+### Optional local Ollama
+
+Start Ollama with `ollama serve` if its server is stopped, then use `ollama list` to see which models you already have. Enable the local control before starting Streamlit:
+
+```powershell
+$env:IPO_ENABLE_LOCAL_OLLAMA = '1'
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Open **AI Assistant**, select **Use local Ollama** in the sidebar and enter an installed model name. The default address is `http://127.0.0.1:11434`. The sidebar also lets you set the request timeout, temperature and token limit. The equivalent CLI flags are `--ollama-model MODEL` and optionally `--ollama-url URL`. Only HTTP loopback addresses are accepted. This feature requires a server on the same machine as the app, so leave it disabled on Community Cloud.
+
+Ollama receives unfamiliar user questions and can suggest approved read-only tool names in structured JSON. The app validates the selection, resolves entities and supplies arguments in Python. Private uploads, past chat turns and source documents are outside the model request. Financial responses still come from the tools. If the server is unavailable or the result fails validation, the assistant uses the rule-based response. [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
+
 ## Verify the dashboard
 
 1. Select **Fictional demo** for a deterministic check. The Mainboard filter shows one open issue, one upcoming issue and one recently listed issue. Select **SME** to see Demo Orchid Tools and its ₹144,000 one-lot estimate.
@@ -90,4 +177,4 @@ To deploy on [Streamlit Community Cloud](https://docs.streamlit.io/deploy/stream
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Each test run creates a fresh, ignored `.pytest-run-*` directory in the checkout and removes it when pytest exits normally. Pass `--basetemp` to pytest to use another writable location. The suite mocks provider transport and checks financial calculations, scoring, risk, timestamps, exit costs, PDF extraction and Streamlit flows. See [implementation status](IMPLEMENTATION_STATUS.md) for coverage. Phase 3 will expose the analysis through typed tools and a deterministic conversational assistant. ML training and backtesting commands will follow in Phases 4 and 5.
+Each test run creates a fresh, ignored `.pytest-run-*` directory in the checkout and removes it when pytest exits normally. Pass `--basetemp` to pytest to use another writable location. The suite mocks provider transport and checks financial calculations, scoring, risk, timestamps, PDF extraction, conversational routing, tool execution, Groq and Ollama fallback, and Streamlit flows. See [implementation status](IMPLEMENTATION_STATUS.md) for coverage. Phase 4 will build a historical point-in-time dataset and evaluate whether its coverage supports predictive training.

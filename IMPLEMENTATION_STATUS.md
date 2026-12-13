@@ -57,11 +57,44 @@ Added `agents/ipo_analysis.py`, `config/strategy.json`, `config/strategy.py`, `d
 
 Updated `.streamlit/config.toml`, `agents/data_agent.py`, `app.py`, `data_sources/models.py`, `data_sources/subscription_provider.py`, `database/repository.py`, `requirements.txt`, `tests/test_app.py`, `ui/dashboard.py`, `ui/demo.py`, `README.md` and `IMPLEMENTATION_STATUS.md`.
 
+## Phase 3 — Conversational IPO research
+
+- A Streamlit-independent `IPOAgent.process_query` recognizes the supported research, calculator and session strategy intents. It resolves catalog names and common spelling errors, asks about ambiguous matches, and carries IPO context into follow-up questions. The CLI supports public data and an isolated fictional mode.
+- The 26-tool registry defines input and output schemas, dependencies, time budgets and errors. The executor shares duplicate requests and analysis results within a turn, uses bounded workers and preserves available results on partial failure. Provider calls keep the existing cache, rate limits and timeouts.
+- Comparison and open/upcoming shortlists use the phase 2 score, risk and freshness checks. A shortlist labels partial evidence, reports how many issues were screened and applies board, demand and risk preferences. Score reports show evidence and IPO risks separately.
+- The Streamlit assistant includes session chat, suggested questions, risk flags, Plotly charts, evidence links and a developer execution trace. The Dashboard, IPO analysis, and comparison views pass selected IPOs into chat. Strategy changes use the existing session settings and JSON export.
+- Optional Ollama routes unfamiliar queries through a validated, read-only JSON schema. Only the current question is sent to a local loopback server. Python controls entity resolution, tools, arithmetic, settings changes and responses. Default operation needs no model.
+
+### Verification
+
+The Python 3.11.18 suite passed all 88 tests, including the 46 existing tests. Added checks cover intents, dates and prices, ambiguous and follow-up references, session isolation, dependency ordering, concurrency, timeouts, partial failures, input validation, optional Ollama fallback, and Streamlit chat. Desktop and 390 px Chrome checks exercised navigation, typed messages, analysis charts, a risk follow-up, and clearing chat.
+
+The CLI profit example returned ₹15,000 investment, ₹2,250 gross profit and 15% gross return for 30 shares bought at ₹500 and hypothetically sold at ₹575. A local Ollama server was unavailable during verification. Ollama routing and fallback were tested with mocked responses.
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app.py
+.\.venv\Scripts\python.exe -m agents.cli --demo
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+The [README](README.md) lists all tools, walkthrough questions, execution limits and local Ollama setup. Public analyses depend on evidence from published feeds and session inputs. An absent date or unavailable reading stays explicit. Ranking uses heuristic strategy fit. Validated probabilities and historical coverage are Phase 4 work.
+
+### Files
+
+Added `agents/chat_schemas.py`, `agents/cli.py`, `agents/conversation_memory.py`, `agents/entity_extractor.py`, `agents/intent_classifier.py`, `agents/ollama.py`, `agents/orchestrator.py`, `agents/query_planner.py`, `agents/response_generator.py`, `agents/tool_executor.py`, `agents/tool_registry.py`, `tests/test_agent.py`, `ui/assistant.py`, and `ui/chat_navigation.py`.
+
+Updated `agents/data_agent.py`, `agents/ipo_analysis.py`, `app.py`, `config/strategy.py`, `config/strategy.json`, `services/exit_strategy.py`, `tests/test_app.py`, `ui/analysis.py`, `ui/dashboard.py`, `ui/strategy_settings.py`, `AGENTS.md`, `README.md`, and `IMPLEMENTATION_STATUS.md`.
+
+### Groq and free-text chat update
+
+Groq is the default provider for general chat, using the OpenAI-compatible endpoint and configurable `GROQ_MODEL`. Questions and recent general replies provide conversational context. IPO facts, suitability scores and subscription data use the existing tools. The assistant reports missing live prices and displays publication timestamps for available subscription data. Local Ollama remains optional.
+
+All 102 tests passed. Streamlit tests verified an unselected GMP question, a typed follow-up, an IPO-specific score and a Groq failure with the dashboard still usable. HTTP fixtures covered missing and invalid keys, rate limits, timeouts, invalid results and redaction. A live Groq key was unavailable during verification. The README documents Windows launch, access on the same Wi-Fi and Community Cloud secrets.
+
 ## Remaining phases
 
 | Phase | Status | Scope |
 | --- | --- | --- |
-| 3 | Pending | Typed registry around analysis and exit tools, deterministic intent and IPO entity resolution, session chat, source-backed answers and optional local Ollama. |
-| 4 | Pending | Historical point-in-time dataset, leakage controls, validated and calibrated predictions when coverage supports them. |
+| 4 | Pending | Collect a historical point-in-time dataset, check outcome coverage, validate chronologically without leakage, and expose calibrated predictions only if evidence supports them. |
 | 5 | Pending | OHLC-based historical backtesting, costs, allotment assumptions, drawdowns, strategy comparison and CSV export. |
 | 6 | Pending | Private portfolio tracker, settings import and export, application-wide verification and deployment. |

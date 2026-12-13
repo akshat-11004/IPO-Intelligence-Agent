@@ -121,7 +121,7 @@ class IPOAnalysisService:
 
     def analyse_ipo(self, ipo_id: str, strategy_config: StrategyConfig | None = None,
                     as_of: datetime | None = None, *, evidence: AnalysisInputs | None = None,
-                    allotted_lots: int = 1) -> IPOAnalysisReport:
+                    allotted_lots: int = 1, current_evidence: bool = False) -> IPOAnalysisReport:
         if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
             raise ValueError("The analysis cutoff must include a timezone")
         original = self.issues[ipo_id]
@@ -198,7 +198,7 @@ class IPOAnalysisService:
         ), MarketResult())
         score = score_ipo(config, gmp, demand, financial, valuation, market)
         risk = analyse_risk(ipo, cutoff, config, gmp, demand, financial, valuation, market,
-                            score, inputs.disclosures, inputs.unreviewed_pdf and as_of is None)
+                            score, inputs.disclosures, inputs.unreviewed_pdf and (as_of is None or current_evidence))
         exit_result = None
         if basis and ipo.lot_size_shares:
             exit_result = compute("Exit scenario", lambda: calculate_exit(ExitInputs(

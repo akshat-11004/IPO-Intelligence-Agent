@@ -2,6 +2,8 @@
   "schema_version": 1,
   "profit_target_pct": 10,
   "holding_days": 30,
+  "preferred_board": "Mainboard",
+  "risk_tolerance": "Moderate",
   "stop_loss_pct": null,
   "fixed_charges_inr": 0,
   "sell_fee_pct": 0,

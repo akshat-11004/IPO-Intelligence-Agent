@@ -170,8 +170,11 @@ def render_watchlist(records: list[IPO], today: date, agent: DataAgent | None, e
 
 
 def render_issue(ipo: IPO, agent: DataAgent | None, extra_subscription: bool):
+    from ui.chat_navigation import open_chat
+
     st.subheader(ipo.name)
     st.button("Open detailed analysis", on_click=open_analysis, args=(ipo_identity(ipo),))
+    st.button("Analyse this IPO", on_click=open_chat, args=("Analyse this IPO.", (ipo_identity(ipo),)))
     if ipo.lot_estimate_inr is not None:
         basis = "final issue price" if ipo.issue_price_inr is not None else "upper price band"
         st.metric(f"One-lot estimate at {basis}", f"₹{ipo.lot_estimate_inr:,.2f}")

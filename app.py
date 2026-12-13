@@ -33,7 +33,7 @@ def main():
     st.write("Personal research only. Verify issue details against official filings before applying. "
              "IPO prices can fall and unofficial GMP can be unreliable.")
     page = st.segmented_control(
-        "Page", ["Dashboard", "IPO analysis", "Compare IPOs", "Settings"],
+        "Page", ["Dashboard", "IPO analysis", "Compare IPOs", "AI Assistant", "Settings"],
         default="Dashboard", key="workspace_page", selection_mode="single",
     ) or "Dashboard"
     if page == "Settings":
@@ -48,6 +48,7 @@ def main():
     agent = None
     records = []
     catalog = []
+    catalog_message = None
     if mode == "Fictional demo":
         st.warning("Fictional demo. Every company and figure below is invented for testing the dashboard.")
         records = demo_records(today)
@@ -62,9 +63,11 @@ def main():
             except (sqlite3.Error, OSError):
                 logging.getLogger(__name__).exception("Public cache failed")
                 agent = None
+                catalog_message = "The public cache is unavailable."
                 st.warning("The public cache is unavailable. CSV and manual entry are available.")
             else:
                 if result.message:
+                    catalog_message = result.message
                     st.warning(result.message + (" Showing the last saved catalog." if result.data else ""))
                 if result.data:
                     records = result.data.records
@@ -74,6 +77,7 @@ def main():
                     if result.data.skipped:
                         st.warning(f"{result.data.skipped} provider rows failed validation.")
                 else:
+                    catalog_message = catalog_message or "The public catalog is unavailable."
                     st.info("The public catalog is unavailable. Import a CSV or add an IPO below.")
         if page == "Dashboard":
             private_imports()
@@ -89,8 +93,19 @@ def main():
         from ui.analysis import compare_page
 
         compare_page(records, agent, subscription_enabled(), catalog, demo)
+    elif page == "AI Assistant":
+        from ui.assistant import assistant_page
+
+        assistant_page(records, agent, subscription_enabled(), catalog, demo, mode, catalog_message)
     else:
+        from ui.chat_navigation import open_chat, show_latest_shortlist
+
+        st.button("Ask Agent", on_click=open_chat)
         render_watchlist(records, today, agent, subscription_enabled())
+        st.subheader("Strategy-fit shortlist")
+        show_latest_shortlist(mode)
+        st.button("Evaluate open and upcoming IPOs", on_click=open_chat,
+                  args=("Which open and upcoming IPOs match my strategy?",))
 
 
 if __name__ == "__main__":

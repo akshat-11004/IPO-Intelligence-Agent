@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,6 +15,7 @@ from database.repository import PublicCache
 
 
 T = TypeVar("T", bound=BaseModel)
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class DataAgent:
 
     def saved_at(self, key: str, model: type[T], as_of: datetime) -> FeedResult[T]:
         entry = self.cache.at(key, as_of)
+        LOGGER.info("ipo_archive_lookup", extra={"feed": key.split(":", 1)[0], "cache_hit": entry is not None})
         if entry is None:
             return FeedResult(None, None)
         payload, fetched_at = entry
@@ -59,6 +62,7 @@ class DataAgent:
 
     def load(self, key: str, model: type[T], fetch: Callable[[], T], force=False) -> FeedResult[T]:
         with self.lock:
+            feed = key.split(":", 1)[0]
             now = utc_now()
             cached = self.cache.get(key)
             cached_data = None
@@ -72,13 +76,16 @@ class DataAgent:
                 too_soon = now - cached.attempted_at < timedelta(minutes=2)
                 fresh = cached_data is not None and cached.fetched_at and now - cached.fetched_at < self.ttl
                 if paused or too_soon or (fresh and not force and cached.error is None):
+                    LOGGER.info("ipo_cache_lookup", extra={"feed": feed, "cache_hit": cached_data is not None})
                     message = cached.error
                     if force and (paused or too_soon) and message is None:
                         message = "The provider was checked within the last two minutes."
                     return FeedResult(cached_data, cached.fetched_at if cached_data else None, message)
+            LOGGER.info("ipo_cache_lookup", extra={"feed": feed, "cache_hit": False})
             try:
                 data = fetch()
             except (ProviderError, ValueError) as exc:
+                LOGGER.info("ipo_provider_failure", extra={"feed": feed, "error_type": type(exc).__name__})
                 now = utc_now()
                 message = str(exc) if isinstance(exc, ProviderError) else "The provider schema failed validation."
                 delay = exc.retry_after if isinstance(exc, ProviderError) else None

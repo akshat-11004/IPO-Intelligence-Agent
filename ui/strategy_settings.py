@@ -40,6 +40,10 @@ def strategy_settings():
         stop = b.number_input("Stop-loss (%)", 0.01, 99.99, current.stop_loss_pct or 5.0)
         coverage = a.number_input("Minimum weighted data coverage (%)", 0.0, 100.0, current.minimum_coverage)
         net = b.number_input("Desired net return (%)", 0.0, 100.0, current.desired_net_return_pct)
+        boards = ["Mainboard", "SME", "Mainboard and SME"]
+        risks = ["Low", "Moderate", "High"]
+        board = a.selectbox("Preferred board", boards, index=boards.index(current.preferred_board))
+        risk = b.selectbox("Risk tolerance", risks, index=risks.index(current.risk_tolerance))
         col1, col2, col3 = st.columns(3)
         fixed = col1.number_input("Fixed round-trip charges (₹)", min_value=0.0, value=current.fixed_charges_inr)
         fee = col2.number_input("Selling fee (%)", 0.0, 99.99, current.sell_fee_pct)
@@ -67,6 +71,7 @@ def strategy_settings():
                     **current.model_dump(), **thresholds, "profit_target_pct": target, "holding_days": holding,
                     "stop_loss_pct": stop if enable_stop else None, "weights": weights, "minimum_coverage": coverage,
                     "fixed_charges_inr": fixed, "sell_fee_pct": fee, "tax_pct": tax, "desired_net_return_pct": net,
+                    "preferred_board": board, "risk_tolerance": risk,
                 })
             except ValidationError as error:
                 st.error(validation_summary(error))

@@ -11,6 +11,7 @@ from data_sources.models import INDIA, IPO, utc_now
 from services.exit_strategy import ExitInputs, calculate_exit
 from ui.analysis_demo import demo_inputs, demo_listing_sample
 from ui.analysis_inputs import input_panel, session_evidence
+from ui.chat_navigation import open_chat
 from ui.dashboard import UNAVAILABLE, local_time
 from ui.strategy_settings import archive, strategy
 
@@ -56,6 +57,9 @@ def analysis_page(records, agent, cross_check, public_catalog, is_demo):
     selected = st.selectbox("IPO to analyse", ids, key="analysis_issue",
                             format_func=lambda entity: display_label(service.issues[entity]))
     ipo = service.issues[selected]
+    explain, risks = st.columns(2)
+    explain.button("Explain this score", on_click=open_chat, args=("Explain this IPO’s score.", (selected,)))
+    risks.button("Summarise risks", on_click=open_chat, args=("What are the main risks?", (selected,)))
     if not is_demo:
         input_panel(selected)
     config = strategy()
@@ -395,6 +399,8 @@ def compare_page(records, agent, cross_check, public_catalog, is_demo):
     service = reports_for(records, agent, cross_check, public_catalog, is_demo)
     selected = st.multiselect("Select up to five IPOs", list(service.issues), max_selections=5,
                               format_func=lambda entity: display_label(service.issues[entity]))
+    st.button("Explain comparison", on_click=open_chat, args=("Compare these IPOs.", tuple(selected)),
+              disabled=len(selected) < 2)
     refresh = st.checkbox("Fetch current subscription details", value=False) if agent else False
     current = strategy()
     if st.button("Compare selected IPOs", type="primary", disabled=not selected):

@@ -1,6 +1,6 @@
 import hashlib
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
@@ -80,6 +80,8 @@ class StrategyConfig(SettingsModel):
     financial: FinancialThresholds
     market: MarketThresholds
     freshness: Freshness
+    preferred_board: Literal["Mainboard", "SME", "Mainboard and SME"] = "Mainboard"
+    risk_tolerance: Literal["Low", "Moderate", "High"] = "Moderate"
 
     @model_validator(mode="after")
     def validate_thresholds(self):
