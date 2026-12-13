@@ -1,0 +1,115 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from threading import RLock
+from typing import Generic, TypeVar
+
+from pydantic import BaseModel
+
+from data_sources.base_provider import ProviderError, PublicHTTP
+from data_sources.ipo_provider import CatalogFeed, IPOListProvider
+from data_sources.models import IPO, IPODetail, utc_now
+from data_sources.subscription_provider import IPOMarketsProvider, SubscriptionSnapshot
+from database.repository import PublicCache
+
+
+T = TypeVar("T", bound=BaseModel)
+
+
+@dataclass(frozen=True)
+class FeedResult(Generic[T]):
+    data: T | None
+    fetched_at: datetime | None
+    message: str | None = None
+
+
+class DataAgent:
+    def __init__(self, cache: PublicCache, refresh_minutes: int = 60):
+        self.cache = cache
+        self.ttl = timedelta(minutes=refresh_minutes)
+        http = PublicHTTP()
+        self.catalog_provider = IPOListProvider(http)
+        self.subscription_provider = IPOMarketsProvider(http)
+        self.lock = RLock()
+
+    def catalog(self, force: bool = False) -> FeedResult[CatalogFeed]:
+        return self.load("catalog", CatalogFeed, self.catalog_provider.catalog, force)
+
+    def detail(self, slug: str) -> FeedResult[IPODetail]:
+        return self.load(f"detail:{slug}", IPODetail, lambda: self.catalog_provider.detail(slug))
+
+    def subscription(self, symbol: str, board: str) -> FeedResult[SubscriptionSnapshot]:
+        return self.load(
+            f"subscription:{symbol.upper()}:{board}", SubscriptionSnapshot,
+            lambda: self.subscription_provider.subscription(symbol, board),
+        )
+
+    def load(self, key: str, model: type[T], fetch: Callable[[], T], force=False) -> FeedResult[T]:
+        with self.lock:
+            now = utc_now()
+            cached = self.cache.get(key)
+            cached_data = None
+            if cached and cached.payload is not None:
+                try:
+                    cached_data = model.model_validate_json(cached.payload)
+                except ValueError:
+                    pass
+            if cached:
+                paused = cached.retry_at is not None and now < cached.retry_at
+                too_soon = now - cached.attempted_at < timedelta(minutes=2)
+                fresh = cached_data is not None and cached.fetched_at and now - cached.fetched_at < self.ttl
+                if paused or too_soon or (fresh and not force and cached.error is None):
+                    message = cached.error
+                    if force and (paused or too_soon) and message is None:
+                        message = "The provider was checked within the last two minutes."
+                    return FeedResult(cached_data, cached.fetched_at if cached_data else None, message)
+            try:
+                data = fetch()
+            except (ProviderError, ValueError) as exc:
+                now = utc_now()
+                message = str(exc) if isinstance(exc, ProviderError) else "The provider schema failed validation."
+                delay = exc.retry_after if isinstance(exc, ProviderError) else None
+                self.cache.fail(key, now, message, now + delay if delay is not None else None)
+                return FeedResult(cached_data, cached.fetched_at if cached_data and cached else None, message)
+            now = utc_now()
+            self.cache.save(key, data.model_dump_json(), now)
+            return FeedResult(data, now)
+
+
+def issue_keys(ipo: IPO) -> list[tuple]:
+    keys = [("slug", ipo.slug)] if ipo.slug else []
+    if ipo.board and ipo.open_date:
+        keys.append(("name", " ".join(ipo.name.casefold().split()), ipo.board, ipo.open_date))
+        if ipo.symbol:
+            keys.append(("symbol", ipo.symbol.casefold(), ipo.board, ipo.open_date))
+    return keys
+
+
+def merge_records(records: list[IPO]) -> tuple[list[IPO], int]:
+    """Apply later supplied non-null fields to confidently matched issues."""
+    merged: list[IPO] = []
+    keys: dict[tuple, set[int]] = {}
+    duplicates = 0
+    for item in records:
+        candidates = set().union(*(keys.get(key, set()) for key in issue_keys(item)))
+        combined = item
+        if len(candidates) == 1:
+            index = next(iter(candidates))
+            previous = merged[index]
+            updates = item.model_dump(exclude_none=True, exclude={"sources", "slug"})
+            try:
+                combined = IPO.model_validate({
+                    **previous.model_dump(), **updates, "slug": item.slug or previous.slug,
+                    "sources": previous.sources | item.sources,
+                })
+            except ValueError:
+                candidates.clear()
+        if len(candidates) == 1:
+            merged[index] = combined
+            duplicates += 1
+        else:
+            index = len(merged)
+            merged.append(combined)
+        for key in issue_keys(combined):
+            keys.setdefault(key, set()).add(index)
+    return merged, duplicates
