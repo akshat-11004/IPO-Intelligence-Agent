@@ -33,11 +33,16 @@ def main():
     st.write("Personal research only. Verify issue details against official filings before applying. "
              "IPO prices can fall and unofficial GMP can be unreliable.")
     page = st.segmented_control(
-        "Page", ["Dashboard", "IPO analysis", "Compare IPOs", "AI Assistant", "Settings"],
+        "Page", ["Dashboard", "IPO analysis", "Compare IPOs", "AI Assistant", "Model Performance", "Historical Dataset", "Settings"],
         default="Dashboard", key="workspace_page", selection_mode="single",
     ) or "Dashboard"
     if page == "Settings":
         strategy_settings()
+        return
+    if page in {"Model Performance", "Historical Dataset"}:
+        from ui.ml_pages import historical_page, performance_page
+
+        (performance_page if page == "Model Performance" else historical_page)()
         return
     options = ["Public and session data"] if public_enabled() else []
     modes = [*options, "Session data only", "Fictional demo"]

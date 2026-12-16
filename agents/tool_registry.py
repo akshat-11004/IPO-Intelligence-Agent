@@ -107,6 +107,8 @@ class ToolContext:
     evidence: dict[str, AnalysisInputs]
     provider: DataAgent | None
     catalog_message: str | None = None
+    prediction_models: dict | None = None
+    historical_dataset: BaseModel | None = None
 
     def issue(self, issue_id):
         ipo = self.analysis.issues.get(issue_id)
@@ -251,6 +253,8 @@ def compare(ctx, args, results):
 
 
 def create_registry() -> dict[str, ToolSpec]:
+    from agents.ml_tools import register_ml_tools
+
     registry = {}
 
     def add(name, description, inputs, output, fn, *, timeout=2, accepts_partial=False):
@@ -291,4 +295,5 @@ def create_registry() -> dict[str, ToolSpec]:
     add("get_strategy_config", "Read the session strategy", Inputs, StrategyConfig, lambda ctx, args, _: ctx.strategy)
     add("update_strategy_config", "Validate a requested strategy update", StrategyChange, StrategyConfig,
         lambda ctx, args, _: args.apply(ctx.strategy))
+    register_ml_tools(add)
     return registry

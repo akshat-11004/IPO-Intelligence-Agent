@@ -169,7 +169,7 @@ def test_rank_filters_and_no_prediction(demo):
     filtered = demo.process_query("Which open IPOs match my strategy with QIB above 99x?", "user")
     assert not filtered.tables and "1 lacked verified readings" in filtered.text
     prediction = demo.process_query("What is the probability of earning 10% within 30 days?", "user")
-    assert not prediction.trace and "planned for Phase 4" in prediction.text
+    assert not prediction.trace and "Which IPO" in prediction.text
 
 
 def test_tools_are_typed_and_registry_covers_required_surface():
@@ -180,6 +180,8 @@ def test_tools_are_typed_and_registry_covers_required_surface():
         analyse_market assess_risk calculate_suitability_score analyse_ipo compare_ipos rank_ipos
         explain_suitability_score calculate_target_price calculate_profit calculate_net_return calculate_break_even_price
         calculate_holding_deadline get_strategy_config update_strategy_config
+            predict_listing_gain predict_30_day_target predict_listing_return explain_prediction
+            get_model_performance get_model_metadata get_historical_success_rate get_dataset_quality_report
     """.split())
     assert registry["calculate_profit"].required == ["issue_price", "sale_price"]
     assert registry["calculate_profit"].optional == ["quantity"]

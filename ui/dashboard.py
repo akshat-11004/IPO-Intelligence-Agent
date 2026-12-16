@@ -156,7 +156,33 @@ def render_watchlist(records: list[IPO], today: date, agent: DataAgent | None, e
     if not visible:
         st.info("No records match these filters. Change the filters or import an IPO.")
         return
-    st.dataframe(pd.DataFrame([display_row(ipo, today) for ipo in visible]),
+    prediction_columns = {}
+    if st.checkbox("Show ML prediction columns"):
+        from ui.ml_pages import add_dashboard_predictions
+
+        estimates = add_dashboard_predictions(visible, agent, extra_subscription)
+        labels = {"listing_classifier": "Opening ≥10% probability", "thirty_day_classifier": "30-day target probability",
+                  "listing_regressor": "Estimated opening return"}
+        sort_by = st.selectbox("Sort by validated prediction", ["IPO order", *labels.values()])
+        if st.checkbox("Only show IPOs with a validated estimate"):
+            visible = [ipo for ipo in visible if any(value is not None for value in estimates[ipo_identity(ipo)].values())]
+        if sort_by != "IPO order":
+            key = next(key for key, label in labels.items() if label == sort_by)
+            visible.sort(key=lambda ipo: (
+                estimates[ipo_identity(ipo)][key] is None, -(estimates[ipo_identity(ipo)][key] or 0),
+            ))
+        for ipo in visible:
+            values = estimates[ipo_identity(ipo)]
+            prediction_columns[ipo_identity(ipo)] = {
+                **{labels[key]: (float(value) * (100 if key.endswith("classifier") else 1)) if value is not None
+                   else None for key, value in values.items()},
+                "Prediction status": "Available" if any(value is not None for value in values.values()) else "Unavailable",
+            }
+        st.caption("Prediction values are percentages. Unavailable values sort after estimates.")
+        if not visible:
+            st.info("No validated estimates match these filters.")
+            return
+    st.dataframe(pd.DataFrame([display_row(ipo, today) | prediction_columns.get(ipo_identity(ipo), {}) for ipo in visible]),
                  hide_index=True, width="stretch", height=min(355, 38 + 35 * len(visible)))
     st.caption("Open and upcoming use calendar dates in India. Recently listed covers the trailing 30 days plus today. "
                "Subscription is shown in multiples. GMP is unofficial.")

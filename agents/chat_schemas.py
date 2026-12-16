@@ -34,6 +34,9 @@ class Intent(StrEnum):
     HELP = "HELP"
     UNKNOWN = "UNKNOWN"
     PREDICTION = "PREDICTION"
+    MODEL_PERFORMANCE = "MODEL_PERFORMANCE"
+    HISTORICAL_SUCCESS = "HISTORICAL_SUCCESS"
+    DATASET_QUALITY = "DATASET_QUALITY"
     GENERAL_QUESTION = "GENERAL_QUESTION"
     LIVE_PRICE = "LIVE_PRICE"
 
@@ -80,6 +83,8 @@ class Parameters(Inputs):
     deadline: bool = False
     net_return: bool = False
     hypothetical: bool = False
+    ml_tool: str | None = None
+    ml_ranked: bool = False
 
 
 class Classification(BaseModel):

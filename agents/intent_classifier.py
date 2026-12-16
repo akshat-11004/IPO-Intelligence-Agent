@@ -7,6 +7,9 @@ from agents.chat_schemas import Intent, Parameters
 
 PATTERNS = {
     Intent.PREDICTION: r"probabilit|chances? of|predict|guarantee|likelihood|\bodds\b",
+    Intent.MODEL_PERFORMANCE: r"\b(?:model (?:accuracy|performance|metadata|validation|metrics|version|last trained|trained on)|model.s (?:actual )?accuracy|which model (?:is|are)|how many ipos (?:was|were).*trained|when was (?:the )?model|accuracy of the model|how accurate is the model)\b",
+    Intent.HISTORICAL_SUCCESS: r"\b(?:historic(?:al)? (?:success|hit|achievement) rate|success rate of similar)\b",
+    Intent.DATASET_QUALITY: r"\b(?:dataset (?:quality|coverage|size)|historical dataset|training data coverage)\b",
     Intent.UPDATE_STRATEGY: r"\b(?:change|set|update|switch|make)\b.{0,45}\b(?:target|holding|risk|strategy|preference|board)\b|\b(?:prefer|focus on)\s+(?:sme|mainboard)",
     Intent.SHOW_STRATEGY: r"(?:show|what|current|view).{0,28}(?:investment preferences|my (?:investment )?strategy|strategy settings|my (?:profit )?target|risk tolerance)",
     Intent.REFRESH_DATA: r"\b(?:refresh|reload|sync)\b",
@@ -135,7 +138,13 @@ def classify(query: str, params: Parameters) -> list[Intent]:
         for intent in intents:
             matched.pop(intent, None)
 
-    if Intent.PREDICTION in matched:
+    for intent in (Intent.DATASET_QUALITY, Intent.HISTORICAL_SUCCESS, Intent.MODEL_PERFORMANCE):
+        if intent in matched:
+            return [intent]
+    if Intent.PREDICTION in matched or re.search(
+        r"\b(?:estimated (?:listing return|opening gain)|can .{0,25}ipo .{0,25}(?:reach|achieve) .{0,40}(?:target|30 days)"
+        r"|highest validated .{0,35}(?:potential|probability)|features .{0,20}influencing)\b", q
+    ):
         return [Intent.PREDICTION]
     if Intent.REFRESH_DATA in matched:
         return [Intent.REFRESH_DATA]

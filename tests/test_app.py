@@ -158,3 +158,68 @@ def test_free_text_chat_provider_followup_selection_and_failure(monkeypatch):
     assert "gsk_fixture_key" not in str([item.value for item in app.markdown])
     app.segmented_control[0].set_value("Dashboard").run()
     assert not app.exception
+
+
+def test_phase_four_pages_with_no_evidence_or_active_model(monkeypatch, tmp_path):
+    from ml.config import UNAVAILABLE
+
+    monkeypatch.setenv("IPO_ENABLE_PUBLIC_FEEDS", "0")
+    monkeypatch.setenv("IPO_MODEL_DIR", str(tmp_path / "models"))
+    def missing_dataset():
+        raise FileNotFoundError
+
+    monkeypatch.setattr("ui.ml_pages.read_dataset", missing_dataset)
+    app = AppTest.from_file(APP, default_timeout=15).run()
+    app.segmented_control[0].set_value("Historical Dataset").run()
+    assert not app.exception
+    assert any("No historical dataset" in item.value for item in app.info)
+    assert {element.proto.label for element in app.get("download_button")} >= {"Download issues header"}
+    app.segmented_control[0].set_value("Model Performance").run()
+    assert not app.exception
+    assert [item.value for item in app.info].count(UNAVAILABLE) == 3
+    app.segmented_control[0].set_value("Dashboard").run()
+    app.radio[0].set_value("Fictional demo").run()
+    next(box for box in app.checkbox if box.label == "Show ML prediction columns").check().run()
+    assert not app.exception
+    assert set(app.dataframe[0].value["Prediction status"]) == {"Unavailable"}
+
+
+def test_phase_four_prediction_routes_use_local_tools_during_groq_failure(monkeypatch):
+    from datetime import timedelta
+
+    from agents.groq_chat import GroqChat, GroqError, GroqReply
+    from agents.orchestrator import IPOAgent
+    from data_sources.models import IPO, IPOFields, Source
+    from ml.config import TARGETS, cutoff
+    from ml.predict import PredictionResult
+
+    now = cutoff(utc_now().astimezone(INDIA).date())
+    issue = IPO.attributed(IPOFields(name="Sample Industries", board="Mainboard", close_date=now.date()),
+                           Source(name="Fixture", observed_at=now, retrieved_at=now), slug="sample")
+    calls = []
+
+    def respond(self, question, history=()):
+        calls.append(question)
+        if len(calls) == 1:
+            return GroqReply(tool="predict_30_day_target")
+        raise GroqError("Groq timed out.")
+
+    def local(self, issue_id, as_of, evidence, targets):
+        assert issue_id == ipo_identity(issue)
+        assert targets == ("thirty_day_classifier",)
+        target = targets[0]
+        return [PredictionResult(target=target, definition=TARGETS[target], status="Available", value=.637,
+                                 unit="probability", coverage=.84, model_version="fixture-version",
+                                 training_size=192, trained_at=now - timedelta(days=1), decision_cutoff=now)]
+
+    monkeypatch.setattr(GroqChat, "respond", respond)
+    monkeypatch.setattr("ml.predict.IPOPredictionService.predict", local)
+    agent = IPOAgent([issue], clock=lambda: now, groq=GroqChat("fixture"), prediction_models={})
+    reply = agent.process_query("Can you look into Sample Industries for me?", "user")
+    assert "63.7%" in reply.text and "fixture-version" in reply.text
+    assert "Groq timed out." in reply.errors
+    assert len(calls) == 2
+
+    performance = agent.process_query("How accurate is the model?", "user")
+    assert performance.trace[0].tool == "get_model_performance"
+    assert "training" in performance.text or "evidence" in performance.text or "usable" in performance.text.lower()

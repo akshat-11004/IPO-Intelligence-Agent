@@ -123,11 +123,13 @@ def assistant_page(records, provider, cross_check, public_catalog, demo, data_mo
                 return demo_inputs(issue)
         return session_evidence(key)
 
+    from ui.ml_pages import current_models
+
     agent = IPOAgent(
         records, provider=provider, cross_check=cross_check,
         market_catalog=demo_listing_sample() if demo else public_catalog,
         evidence=read_evidence, memory=memory, ollama=router, groq=None if router else groq,
-        catalog_message=catalog_message,
+        catalog_message=catalog_message, prediction_models=current_models(), historical_dataset=st.session_state.get("private_historical_dataset"),
     )
     with st.chat_message("user"):
         st.markdown(plain_markdown(query))

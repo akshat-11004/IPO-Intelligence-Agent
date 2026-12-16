@@ -171,10 +171,86 @@ Private evidence, market imports, analysis reports, risks and versioned strategy
 
 To deploy on [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy), put the source in your GitHub repository, select `app.py` as the entry point, and choose **Python 3.11** under **Advanced settings**. Community Cloud installs `requirements.txt`. Use string-valued root settings in [Streamlit Secrets](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management) for environment overrides. No API key is needed. The cache is expendable and may disappear on restart. Private uploads and manual records stay in session state and are never written to the shared cache. Do not commit private data or secrets.
 
+## Historical dataset and local prediction models
+
+Phase 4 models three gross outcomes for Indian mainboard IPOs. They estimate the probability of opening at least 10% above the final issue price, the probability of reaching that price within 30 calendar days, and the listing-day opening return in percent. **Model Performance** shows research and production status, sample sizes, baseline comparisons, test curves and model explanations when available. **Historical Dataset** shows coverage, missing values and provenance, and exports CSV and Parquet. The **IPO analysis** view retains its Phase 2 suitability score and adds a separate ML section. The dashboard lets you show, sort and filter by available estimates.
+
+### Collect, validate and train on Windows
+
+Use Python 3.11 from the repository root. XGBoost is optional for training and required to deserialize an XGBoost winner. The original run used 3.2.0.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install xgboost==3.2.0
+.\.venv\Scripts\python.exe -m ml.run_pipeline --all
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+The full run collects historical IPOs, checkpoints price histories, validates features and targets, trains each feasible model, writes evaluation reports and replays a signed example in a separate Python process. Use the following flags with the same module for independent stages.
+
+| Flag | Action |
+| --- | --- |
+| `--collect` | Refresh catalog and current-year data. Completed years and downloaded price ranges use local checkpoints. |
+| `--prepare` | Build from the consolidated master and Parquet files offline. |
+| `--train` | Train on the processed dataset and run evaluation and verification. |
+| `--evaluate` | Rebuild reports from the latest signed manifests. |
+| `--verify` | Compare in-memory and reloaded predictions without training. |
+| `--resume` | Reuse the catalog checkpoint, resume downloads and rerun downstream stages. |
+| `--all --input data/historical/import` | Use your verified CSV folder offline. Keep this local workspace private as the CLI writes the app's default dataset. |
+
+The annual listing archive is [IPO agent by Kredfit](https://ipoagent.kredfit.com/ipo-data), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The master filters its annual files, joins [The IPO List](https://theipolist.in/ipo-data) by listing date and normalized company name with explicit aliases, and preserves annual links on each row. For verified identifier corrections, supply `data/historical/symbols.csv` with `ipo_id,nse_symbol,isin,bse_symbol`. Automated stock requests use NSE symbols. Price histories use [yfinance](https://ranaroussi.github.io/yfinance/) for permitted personal research. Optional [Upstox V3](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/) needs a verified ISIN and server-side `UPSTOX_ACCESS_TOKEN`. Store data and models locally. Review redistribution rights before sharing results.
+
+Inspect `data/historical/ipo_master.csv`, `stock_prices.parquet`, `market_history.parquet`, `failed_symbols.csv` and `eda.html`. Processed rows live in `data/processed/ml_dataset.csv` and its Parquet equivalent. The older `ml.cli collect` and `raw.json` cover the catalog alone. See `reports/training_summary.md`, `model_comparison.csv`, the classification and regression metrics JSON files, `data_quality_report.json` and `reload_checks.json` for the actual run. The registry stores signed manifests and pipelines under `models/<target>/<version>/`. Experimental versions are blocked from promotion.
+
+The [ipos.markets issue index](https://ipos.markets/data) supplies missing schedules and symbols using a unique mainboard listing date and normalized issuer name match. Conflicting issue prices block a match. The price is used for reconciliation only. Reconstructed schedules and inferred session calendars restrict these runs to research. See the [ipos.markets API documentation](https://ipos.markets/api-docs) for source details.
+
+Running `--collect` or `--all` during bidding preserves eligible public catalog terms and demand readings under `data/historical/checkpoints/prebid/`. These snapshots require retrieval by 14:00 IST on the closing date. Later runs reuse them when the catalog identifier, name and closing date match. Capture depends on running the command while evidence is available. There is no background collection. A later download cannot recover an earlier reading.
+
+### Add verified historical evidence
+
+```powershell
+.\.venv\Scripts\python.exe -m ml.cli template --output data/historical/import
+.\.venv\Scripts\python.exe -m ml.cli import-csv --input data/historical/import --output data/historical/verified.json
+.\.venv\Scripts\python.exe -m ml.cli build --input data/historical/verified.json --export-dir data/historical/export
+```
+
+Fill the templates with data you have permission to use before running the import. `issues.csv` is required. The **Historical Dataset** page also accepts those files in a private session and supports adding GMP from dated evidence. Keep the files for local training or rebuilding.
+
+| File | Required evidence |
+| --- | --- |
+| `issues.csv` | Stable `ipo_id`, company, board and closing date. Include symbol, exchange and ISIN if known and verify the listing date and final price against published records. For a verified complete price window, provide `expected_sessions` as a quoted JSON array of ISO dates, the exchange calendar URL and timezone-aware `calendar_certified_at` after the end of day 30. |
+| `observations.csv` | Use matching `ipo_id`, a `kind` and quoted JSON in `data`. Use `ipo` for a timestamped schedule or price band and `gmp` with `value_inr`. `subscription` accepts `day`, `status` and numeric multiples for `qib`, `nii`, `retail` and `overall`. Other types are `financial`, `capital`, `peer`, `market` and `recent_listing`. Shared market and prior-listing observations can use `*` as the identifier. The evidence fields reuse the schemas in `data_sources/analysis_models.py`. |
+| `bars.csv` | One unadjusted daily OHLCV bar per session from the issue's designated exchange. Include the issue ID, symbol as of that session, exchange and original-share split factor. Use factor 1 for a verified unchanged share basis, 2 after a verified 2-for-1 split, and leave unverifiable bars out. Set `actions_verified` only after checking corporate actions. Reuse the issue ID through symbol changes or renames. |
+
+Leave unknown fields empty. Use ISO dates, timezone-aware ISO timestamps and the units indicated by each field. Supply `source_name`, `source_observed_at` and `source_retrieved_at` for every row. These records use retrieval as the time of availability by default. Use `source_availability=archived_publication` with `source_url` and `source_published_at` only when that immutable publication proves the exact value and its release timestamp. For example, a GMP observation in the CSV `data` column is escaped as `"{""value_inr"":8}"`. Opening and final price labels need their own evidence even when the issue otherwise has strong coverage.
+
+### Prediction method and limits
+
+- The application decision is 14:00 IST on the closing date, subject to having a verified schedule at that time. Captures and disclosures after the cutoff, final subscriptions, and the issue's post-listing prices are excluded from training features. The Phase 2 calculations supply eligible features through the same code in training and inference.
+- Targets use the final issue price and unadjusted listing-open data. The high on each eligible day is expressed on the original-share basis. Listing day is day 1, with day 30 ending 29 calendar days later. An observed touch can establish a positive outcome from an incomplete window. A negative needs certified coverage of all sessions. Training requires the 30-day window to have matured even for positive examples. A price touch cannot establish a fill.
+- Models compare prior/median baselines against logistic regression, ridge and random forests, plus XGBoost when installed. The feature experiments compare GMP, subscriptions, fundamentals and market data, combined inputs, exclusions and the existing heuristic. Optional XGBoost or SHAP can be installed locally. Set `"shap": true` in a training config passed with `--config` to enable the SHAP summary for a supported tree model.
+- Recent-listing features count the prior 90 days of mainboard IPOs and measure the median, median absolute deviation and 10% hit rate over the last ten, including ties. They require dated evidence and exclude today's listings. On reconstructed data the 30-day model uses complete windows for training, calibration and validation. The test includes every mature known label in its period.
+- Preprocessing is fitted inside each expanding fold. Candidates include median regression. Earlier folds choose how much weight (25%, 50% or 100%) to give the fitted model, with the remainder going to the training prior or median. Selection uses mean fold and validation loss. Probability calibration compares raw, sigmoid and, on larger samples, isotonic predictions.
+- Validation chooses the classification cutoff by balanced accuracy over fixed thresholds and validation quantiles, requiring support for both predictions. The fallback is 50%. A classifier must exceed 50% balanced accuracy on validation and test to qualify. Check the confusion matrix alongside accuracy, especially when most IPOs reached the target. Test Brier score measures probability error and mean absolute error measures return error in percentage points. Lower values are better. Regression intervals use earlier residuals and can lose coverage when market conditions change.
+- Default production gates require 160 usable IPOs, 30 observations in each class, and 60 training, 20 calibration, 20 validation and 25 test rows after purging. Classification partitions need at least five observations of each class. Candidates must beat their baseline on validation and test loss, and classifiers must meet final-test log loss and PR-AUC gates. Support and coverage can still be limited at this sample size.
+- Models also need explicit local promotion. Run `.\.venv\Scripts\python.exe -m ml.cli promote --target listing_classifier` only for a trained eligible run. Repeat for each eligible target. The registry authenticates local artifacts before loading. Keep the model directory and signing key private. `IPO_MODEL_DIR` selects the directory and `IPO_MODEL_SIGNING_KEY` can supply a secret of at least 32 bytes. Deploy inference only with a separately provisioned trusted artifact and key. The app works when a cloud instance has no persistent artifacts.
+- Inference serves verified current mainboard closings after 14:00 IST, using the frozen cutoff, an older eligible model, sufficient input coverage and drift checks. Groq helps route and explain a request. All displayed numerical estimates come from the local model tools. When available, individual feature effects compare the issue to typical training inputs. Coefficients, test permutation importance, partial dependence and optional SHAP describe associations. Use the prediction download with `ml.cli monitor --journal <path> --target <target>` after verified outcomes are added to check performance and feature drift.
+
+### Verified dataset and manual checks
+
+The December 2026 run recovered 572 historical mainboard entries and 201 dated bidding decisions. Annual exchange opening prices support listing outcomes independently of complete candles. Dated public market events use 23:59 IST as an end-of-day availability bound with retrieval recorded separately. The schedule uses the historical bidding opening day as its availability bound. Retrospective price bands, lot sizes, demand, GMP and financials without verified publication timing stay outside the features. These reconstructed records are restricted to research.
+
+A downloaded window must match the recorded opening within ₹0.011. Split events and ambiguous price bases require manual verification. For negative outcomes the automated research dataset requires a mature window matching the union of available index sessions with at least 17 sessions and no internal gap longer than five days. This is an inferred calendar. Missing windows can still supply positive labels, so the measured success rate may be biased upward. Original price files retain reported corporate actions. Verified CSV calendars and explicit original-share factors remain supported.
+
+1. Open **Historical Dataset** and inspect coverage, incomplete outcomes, sources and downloads.
+2. Open **Model Performance** and compare each experimental model with its baseline. Only promoted models serve current predictions.
+3. Ask **AI Assistant** “Which model is being used?” and “How many IPOs was the model trained on?” Confirm the displayed model version and sample size.
+4. Check **IPO analysis** and **Dashboard** for the separate suitability assessment and ML availability.
+
 ## Tests and next phases
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Each test run creates a fresh, ignored `.pytest-run-*` directory in the checkout and removes it when pytest exits normally. Pass `--basetemp` to pytest to use another writable location. The suite mocks provider transport and checks financial calculations, scoring, risk, timestamps, PDF extraction, conversational routing, tool execution, Groq and Ollama fallback, and Streamlit flows. See [implementation status](IMPLEMENTATION_STATUS.md) for coverage. Phase 4 will build a historical point-in-time dataset and evaluate whether its coverage supports predictive training.
+Each test run creates a fresh, ignored `.pytest-run-*` directory in the checkout and removes it when pytest exits normally. Pass `--basetemp` to pytest to use another writable location. The suite uses deterministic fixtures and mocks provider responses. Phase 5 will use verified OHLCV, prospective predictions, fill assumptions, costs and allotment scenarios to evaluate historical strategies, drawdowns and trade exports. See [implementation status](IMPLEMENTATION_STATUS.md) for verification and limitations.

@@ -63,7 +63,7 @@ class PublicHTTP:
             time.sleep(0.5 * 2**attempt)
         raise AssertionError("Retry loop did not return")
 
-    def get_json(self, url: str):
+    def get_json(self, url: str, *, csv=False):
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
         now = utc_now()
@@ -71,13 +71,13 @@ class PublicHTTP:
         if paused and paused > now:
             raise ProviderError("The provider asked clients to retry later.", paused - now)
         try:
-            return self.fetch_json(url, origin, now)
+            return self.fetch_json(url, origin, now, csv=csv)
         except ProviderError as error:
             if error.retry_after is not None:
                 self.paused_until[origin] = utc_now() + error.retry_after
             raise
 
-    def fetch_json(self, url: str, origin: str, now):
+    def fetch_json(self, url: str, origin: str, now, *, csv=False):
         parts = urlsplit(url)
         if origin not in self.robots or now >= self.robots[origin][0]:
             robots_url = origin + "/robots.txt"
@@ -106,11 +106,13 @@ class PublicHTTP:
             raise ProviderError("The provider’s robots policy disallows this request.")
         time.sleep(max(0, last_request + delay - time.monotonic()))
         try:
-            response = self.request(url, "application/json")
+            response = self.request(url, "text/csv" if csv else "application/json")
         finally:
             self.robots[origin] = (expiry, parser, rules, delay, time.monotonic())
         if response.status_code != 200:
             raise ProviderError(f"Provider returned HTTP {response.status_code}.")
+        if csv:
+            return response.content.decode("utf-8-sig")
         if "application/json" not in response.headers.get("Content-Type", "").lower():
             raise ProviderError("The provider did not return JSON.")
         try:

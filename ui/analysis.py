@@ -77,11 +77,14 @@ def analysis_page(records, agent, cross_check, public_catalog, is_demo):
         render_ipo_overview(ipo)
         st.caption("Generate a report to see suitability, evidence coverage and risk.")
         render_exit(ipo, config, selected)
-        return
-    if report.strategy_version != config.version:
-        st.info("Settings have changed since this report. Generate a new analysis to apply them.")
-    render_report(report)
-    render_exit(report.ipo, config, selected)
+    else:
+        if report.strategy_version != config.version:
+            st.info("Settings have changed since this report. Generate a new analysis to apply them.")
+        render_report(report)
+        render_exit(report.ipo, config, selected)
+    from ui.ml_pages import ipo_predictions
+
+    ipo_predictions(ipo, agent, cross_check, public_catalog, is_demo)
 
 
 def render_ipo_overview(ipo: IPO, report: IPOAnalysisReport | None = None):

@@ -16,9 +16,10 @@ from agents.general_chat import LIVE_SUBSCRIPTION, general_topic, offline_answer
 from agents.groq_chat import ROUTES, GroqChat, GroqError, redact_groq_key
 from agents.intent_classifier import classify, extract_parameters, normalise
 from agents.ipo_analysis import IPOAnalysisReport, IPOAnalysisService, ipo_identity
+from agents.ml_tools import Forecast
 from agents.ollama import APPROVED_ROUTES, OllamaRouter, RoutePlan
 from agents.query_planner import ISSUE_INTENTS, build_plan, strategy_change, timing_filter
-from agents.response_generator import DEFAULT_FOLLOW_UP, FOLLOW_UP, HELP, PREDICTION, render_response
+from agents.response_generator import DEFAULT_FOLLOW_UP, FOLLOW_UP, HELP, render_response
 from agents.tool_executor import ExecutionLimits, execute
 from agents.tool_registry import CatalogResult, Ranking, ToolContext, create_registry
 from config.strategy import StrategyConfig, default_strategy
@@ -45,6 +46,7 @@ class IPOAgent:
         cross_check=False, memory: ConversationMemory | None = None, ollama: OllamaRouter | None = None,
         groq: GroqChat | None = None,
         limits: ExecutionLimits | None = None, catalog_message: str | None = None, clock=utc_now,
+        prediction_models=None, historical_dataset=None,
     ):
         self.service = IPOAnalysisService(records, provider, cross_check, market_catalog)
         self.memory = memory or ConversationMemory()
@@ -55,6 +57,8 @@ class IPOAgent:
         self.limits = limits or ExecutionLimits()
         self.catalog_message = catalog_message
         self.clock = clock
+        self.prediction_models = prediction_models
+        self.historical_dataset = historical_dataset
 
     def clear(self, session_id: str):
         self.memory.clear(session_id)
@@ -107,13 +111,11 @@ class IPOAgent:
                 mode = "Ollama routing"
             except (RequestException, ValueError, TypeError, KeyError, OSError):
                 routing_error = "Ollama could not supply a valid route. Rule-based mode handled this turn."
-        if intents == [Intent.PREDICTION]:
-            return AgentResponse(text=PREDICTION, query_id=query_id,
-                                 classification=Classification(intents=intents, parameters=params),
-                                 follow_ups=["What is its suitability score?", "What are the main risks?"])
+        if set(intents) & {Intent.PREDICTION, Intent.HISTORICAL_SUCCESS, Intent.MODEL_PERFORMANCE}:
+            params = prediction_parameters(query, params)
         matched, ambiguous = find_issues(query, self.service.issues, fuzzy=bool(
             set(intents) & (ISSUE_INTENTS | {Intent.COMPARE_IPOS, Intent.EXIT_CALCULATOR,
-                                           Intent.PROFIT_CALCULATOR, Intent.UNKNOWN, Intent.LIVE_PRICE})
+                                           Intent.PROFIT_CALCULATOR, Intent.UNKNOWN, Intent.LIVE_PRICE, Intent.PREDICTION})
         ))
         if len(matched) == 1 and intents == [Intent.UNKNOWN] and memory.pending is None:
             # An exact or partial name alone can open its details. Unknown prose uses the help response.
@@ -136,6 +138,7 @@ class IPOAgent:
                     if topic is None and reply.tool:
                         intents = [Intent(ROUTES[reply.tool])]
                         mode = "Groq routing"
+                        params = prediction_parameters(query, params, reply.tool)
                     elif reply.answer and needs_evidence:
                         routing_error = "Groq did not identify a data tool for this IPO question. Ask for a specific figure or score."
                 except GroqError as error:
@@ -151,7 +154,7 @@ class IPOAgent:
         if len(active_focus) > 1 and re.search(r"\b(?:its|it|this ipo|that ipo)\b", query.casefold()) and not selected:
             if not matched and set(intents) & ISSUE_INTENTS:
                 ambiguous = active_focus
-        context_intents = ISSUE_INTENTS | {Intent.COMPARE_IPOS, Intent.LIVE_PRICE}
+        context_intents = ISSUE_INTENTS | {Intent.COMPARE_IPOS, Intent.LIVE_PRICE, Intent.PREDICTION, Intent.HISTORICAL_SUCCESS}
         supplied = selected_ids if not matched and not contextual and set(intents) & context_intents else []
         ids = list(dict.fromkeys([*supplied, *contextual, *matched]))
         pending = memory.pending
@@ -181,6 +184,8 @@ class IPOAgent:
             })
         top_comparison = Intent.COMPARE_IPOS in intents and params.top is not None and not ids
         requires_issue = bool(set(intents) & ISSUE_INTENTS)
+        if Intent.PREDICTION in intents and not params.ml_ranked:
+            requires_issue = True
         requires_pair = Intent.COMPARE_IPOS in intents and not top_comparison
         needs_resolution = bool(ambiguous and (requires_issue or requires_pair or params.issue_price is None
                                 and set(intents) & {Intent.PROFIT_CALCULATOR, Intent.EXIT_CALCULATOR}))
@@ -219,6 +224,8 @@ class IPOAgent:
             else:
                 response.text = ("Which two IPOs should I compare? Give their names or symbols." if requires_pair
                                  else "Which IPO do you mean? Give its company name or symbol.")
+                if Intent.PREDICTION in intents:
+                    response.text += " Validated predictions require a promoted model and enough time-valid evidence."
             return response
         memory.pending = None
         if Intent.SUITABILITY_SCORE in intents and params.profit_target_pct is not None:
@@ -227,14 +234,16 @@ class IPOAgent:
             except ValidationError:
                 response.text = "Use a gross profit target from 0% to 100%."
                 return response
-        ctx = ToolContext(self.service, config, as_of, {}, self.service.provider, self.catalog_message)
+        ctx = ToolContext(self.service, config, as_of, {}, self.service.provider, self.catalog_message,
+                          self.prediction_models, self.historical_dataset)
         progress = build_plan(classification, ctx, self.limits)
         response.plan = progress.steps
         if not response.plan:
             response.text = "\n\n".join(progress.notes) or HELP
             return response
         evidence_ids = {step.arguments.get("issue_id") or "" for step in response.plan
-                        if step.tool in {"analyse_ipo", "analyse_market"}}
+                        if step.tool in {"analyse_ipo", "analyse_market", "predict_listing_gain",
+                                         "predict_listing_return", "predict_30_day_target", "explain_prediction"}}
         snapshot = {}
         for key in evidence_ids:
             try:
@@ -253,6 +262,23 @@ class IPOAgent:
         response.analyses = list({item.ipo_id: item for item in results.values() if isinstance(item, IPOAnalysisReport)}.values())
         response.errors.extend(message for report in response.analyses for message in report.messages)
         lines = render_response(response, results, ctx) + progress.notes
+        if self.groq and self.groq.configured:
+            forecasts = [result for value in results.values() if isinstance(value, Forecast)
+                         for result in value.results if result.status == "Available"]
+            if forecasts:
+                try:
+                    interpretation = self.groq.respond(
+                        "Classify which explanation this user wants. Return answer exactly one of features, "
+                        "reliability, or target. Do not include any prose or numbers. Question: " + query[:500],
+                    ).answer
+                    if interpretation == "features":
+                        lines.append("Feature effects compare each input with its typical training value.")
+                    elif interpretation == "reliability":
+                        lines.append("The reported validation metrics describe earlier IPOs assessed in time order.")
+                    elif interpretation == "target":
+                        lines.append("The prediction targets use a fixed 10% gross hurdle and the price-touch window includes listing day.")
+                except GroqError as error:
+                    response.errors.append(str(error))
         if params.hypothetical and Intent.EXIT_CALCULATOR in intents:
             lines.append("This calculation uses a temporary scenario.")
         response.text = "\n\n".join(lines) or "No tool result is available for this question."
@@ -301,8 +327,31 @@ def visible_references(response, results):
             continue
         if isinstance(value, Ranking):
             keys.extend(item.ipo_id for item in value.reports)
+        elif isinstance(value, Forecast):
+            keys.append(value.ipo_id)
         elif isinstance(value, list):
-            keys.extend(item.ipo_id for item in value)
+            keys.extend(item.ipo_id for item in value if isinstance(item, IPOAnalysisReport))
         elif isinstance(value, CatalogResult) and step.tool != "refresh_ipo_data":
             keys.extend(ipo_identity(ipo) for ipo in value.records[:25])
     return list(dict.fromkeys(keys))
+
+
+def prediction_parameters(query, params, suggested=None):
+    q = normalise(query)
+    if suggested in {"predict_listing_gain", "predict_30_day_target", "predict_listing_return",
+                     "explain_prediction", "get_model_metadata"}:
+        tool = suggested
+    elif re.search(r"\b(?:feature|factors|influenc|explain|why|differ)\w*\b", q):
+        tool = "explain_prediction"
+    elif re.search(r"\b30[ -]?(?:calendar )?days?\b|within (?:a|one) month", q):
+        tool = "predict_30_day_target"
+    elif re.search(r"(?:estimated|expected|predict).*(?:listing return|opening (?:return|gain))", q) and "probability" not in q:
+        tool = "predict_listing_return"
+    elif re.search(r"\b(?:metadata|model version)\b", q):
+        tool = "get_model_metadata"
+    else:
+        tool = "predict_30_day_target" if re.search(r"\b(?:target probability|hit (?:my |the )?target)\b", q) else "predict_listing_gain"
+    return params.model_copy(update={"ml_tool": tool, "ml_ranked": bool(re.search(
+        r"\b(?:highest|top|rank|best)\b.*\b(?:probabilit|validated|forecast)|"
+        r"\b(?:upcoming|open) ipos?\b.*\b(?:highest|best|top)\b", q
+    ))})

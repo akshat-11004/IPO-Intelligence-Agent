@@ -6,18 +6,19 @@ import requests
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agents.ollama import APPROVED_ROUTES
+from agents.ml_tools import ML_ROUTES
 
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 CREDENTIAL = re.compile(r"\bgsk_[A-Za-z0-9_-]+")
-ROUTES = {**APPROVED_ROUTES, "live_share_price": "LIVE_PRICE"}
+ROUTES = {**APPROVED_ROUTES, **ML_ROUTES, "live_share_price": "LIVE_PRICE"}
 SYSTEM_MESSAGE = (
     "You are an IPO education and research assistant. Respond with a JSON object with exactly one "
     "field: answer (plain text) or tool (an approved route name). Answer general questions about IPOs "
     "and investing directly, including brief definitions and conversational follow-ups. "
     "Use a tool for any issuer-specific question, current prices or market or subscription data, "
-    "strategy scores, or position calculations. Approved routes: "
+    "strategy scores, validated IPO predictions, model performance, historical success rates, or position calculations. Approved routes: "
     + ", ".join(f"{name} ({intent.lower().replace('_', ' ')})" for name, intent in ROUTES.items())
     + ". Choose the route name only. Use get_ipo_details for published issue prices, and live_share_price "
     "for current traded prices. Never invent company facts, fresh figures, data sources or probabilities. "

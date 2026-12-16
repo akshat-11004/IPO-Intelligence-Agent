@@ -96,7 +96,29 @@ def build_plan(classification: Classification, ctx: ToolContext, limits: Executi
     compare_top = Intent.COMPARE_IPOS in intents and not ids and params.top is not None
     ranked = None
     for intent in intents:
-        if intent in LIST_TOOLS:
+        if intent is Intent.PREDICTION:
+            tool = params.ml_tool or "predict_listing_gain"
+            keys = ids
+            if params.ml_ranked and not keys:
+                eligible = list_issues(ctx, ListArgs(board="Mainboard", start=params.start, end=params.end),
+                                       params.timing or "Upcoming").records
+                keys = [ipo_identity(ipo) for ipo in eligible[:limits.candidates]]
+                notes.append(f"Checked {len(keys)} of {len(eligible)} matching mainboard IPOs for validated predictions.")
+            if not keys:
+                from ml.config import UNAVAILABLE
+
+                notes.append(UNAVAILABLE)
+            for key in keys:
+                step(tool, {"issue_id": key})
+        elif intent in {Intent.MODEL_PERFORMANCE, Intent.DATASET_QUALITY, Intent.HISTORICAL_SUCCESS}:
+            arguments = {"issue_id": ids[0]} if intent is Intent.HISTORICAL_SUCCESS and ids else {}
+            if intent is Intent.HISTORICAL_SUCCESS and params.ml_tool == "predict_30_day_target":
+                arguments["target"] = "thirty_day_classifier"
+            step({Intent.MODEL_PERFORMANCE: "get_model_performance", Intent.DATASET_QUALITY: "get_dataset_quality_report",
+                  Intent.HISTORICAL_SUCCESS: "get_historical_success_rate"}[intent]
+                 if intent is not Intent.MODEL_PERFORMANCE or params.ml_tool != "get_model_metadata"
+                 else "get_model_metadata", arguments)
+        elif intent in LIST_TOOLS:
             step(LIST_TOOLS[intent][0], list_args.model_dump())
         elif intent is Intent.REFRESH_DATA:
             step("refresh_ipo_data", list_args.model_dump())

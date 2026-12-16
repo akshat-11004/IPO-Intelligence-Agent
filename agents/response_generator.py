@@ -19,8 +19,6 @@ from services.scoring import Suitability
 
 HELP = ("I can find open, upcoming or recently listed IPOs, compare issues, explain demand, valuation and risks, "
         "or calculate exit prices. Try “Which upcoming mainboard IPOs match my strategy?”")
-PREDICTION = ("Validated probabilities are planned for Phase 4. The current suitability score measures heuristic fit "
-              "and carries no probability of achieving a return. Ask for a score, risks or an exit scenario to review the evidence.")
 FOLLOW_UP = {
     Intent.FULL_ANALYSIS: ["Why did it receive that score?", "What are its main risks?", "What if my profit target is 15%?"],
     Intent.RANK_IPOS: ["Compare the top three IPOs.", "Show upcoming mainboard IPOs."],
@@ -216,10 +214,84 @@ def safe_source(source: Source) -> Source:
 
 
 def render_response(response, results, ctx):
+    from agents.ml_tools import Forecast, HistoryReport, ModelReport, QualityReport
+    from ml.config import TARGETS, UNAVAILABLE
+
     lines, sources = [], {}
     shown = [(step, results[step.id]) for step in response.plan if step.display and step.id in results]
+    if response.classification.parameters.ml_ranked:
+        shown.sort(key=lambda entry: -max(
+            (item.value for item in entry[1].results if item.value is not None), default=float("-inf"),
+        ) if isinstance(entry[1], Forecast) else 0)
     for step, value in shown:
-        if isinstance(value, IPOAnalysisReport):
+        if isinstance(value, Forecast):
+            for forecast in value.results:
+                if forecast.status == "Unavailable":
+                    lines.append(f"{value.company} · {forecast.definition}. {forecast.reason}")
+                else:
+                    estimate = forecast.value * 100 if forecast.unit == "probability" else forecast.value
+                    times = forecast.decision_cutoff.astimezone(INDIA)
+                    lines.append(
+                        f"{value.company} · {forecast.definition}: {estimate:.1f}%. Evidence cutoff "
+                        f"{times:%d %b %Y %H:%M IST}. Input coverage {forecast.coverage:.0%}. "
+                        f"Model {forecast.model_version} · trained {forecast.trained_at.astimezone(INDIA):%d %b %Y} "
+                        f"on {forecast.training_size} IPOs."
+                    )
+                    if forecast.validation:
+                        response.tables.append(Table(title=f"{value.company} · chronological validation",
+                                                     rows=[forecast.validation]))
+                    if forecast.interval:
+                        lines.append(f"Historical residual interval {forecast.interval[0]:.1f}% to {forecast.interval[1]:.1f}%.")
+                    if forecast.supporting_features:
+                        strongest = ", ".join(
+                            f"{item['feature']} ({'higher' if item['change_vs_reference'] > 0 else 'lower'} estimate)"
+                            for item in forecast.supporting_features[:3] if item["change_vs_reference"]
+                        )
+                        if strongest:
+                            lines.append(f"Feature associations versus typical inputs include {strongest}.")
+                response.risk_warnings.extend(forecast.warnings)
+                response.missing_information.extend(forecast.missing)
+            lines.append("Published model estimates use a fixed 10% hurdle. A price touch does not guarantee a fill. "
+                         "The suitability score is a separate heuristic assessment.")
+        elif isinstance(value, HistoryReport):
+            if value.success_rate is None:
+                lines.append(value.reason)
+            else:
+                lines.append(f"{value.hits} of {value.n} verified historical outcomes reached the target "
+                             f"({value.success_rate:.1%}) through {value.as_of.astimezone(INDIA):%d %b %Y}."
+                             + (f" Sector {value.sector}." if value.sector else ""))
+                if value.reason:
+                    lines.append(value.reason)
+                lines.append("This describes the historical cohort.")
+        elif isinstance(value, QualityReport):
+            if value.quality:
+                data = value.quality
+                lines.append(f"Dataset {value.version} includes {data['included_ipo_records']} historical decisions "
+                             f"from {data['cutoff_date_from']} through {data['cutoff_date_to']}. "
+                             f"Verified price bars {data['bars']}.")
+                response.tables.append(Table(title="Usable labelled records by target", rows=[
+                    {"Target": TARGETS[key], "Usable records": count} for key, count in data["usable_by_target"].items()
+                ]))
+            else:
+                lines.append("The historical dataset is unavailable.")
+        elif isinstance(value, list) and value and isinstance(value[0], ModelReport):
+            for model in value:
+                if model.metadata:
+                    data = model.metadata
+                    lines.append(f"{TARGETS[model.target]} · {'production' if model.production else 'research only'}. "
+                                 f"Version {data.get('version')}. Usable IPOs {data.get('usable_count', 'unavailable')}. "
+                                 f"{data.get('reason') or ''}".strip())
+                    if data.get("model_name"):
+                        lines.append(f"{data['model_name']} trained on {data['training_size']} IPOs "
+                                     f"on {data['trained_at'][:10]} UTC. Calibration {data['calibration']}.")
+                    if data.get("test"):
+                        response.tables.append(Table(title=f"{model.target} · final test", rows=[
+                            {"Run": "Candidate", **data["test"]},
+                            {"Run": "Historical baseline", **data.get("baseline_test", {})},
+                        ]))
+                else:
+                    lines.append(f"{TARGETS[model.target]} · {UNAVAILABLE}")
+        elif isinstance(value, IPOAnalysisReport):
             lines.append(full_report(response, value))
         elif isinstance(value, IPO):
             lines.append(overview(value, ctx.as_of))
