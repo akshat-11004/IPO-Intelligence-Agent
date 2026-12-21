@@ -38,7 +38,7 @@ class DocumentExtract(BaseModel):
     messages: list[str] = Field(default_factory=list)
 
 
-def extract_pdf(data: bytes, filename: str) -> DocumentExtract:
+def extract_pdf(data: bytes, filename: str, *, anchor=False) -> DocumentExtract:
     import pymupdf
 
     if len(data) > 35 * 1024 * 1024:
@@ -50,10 +50,10 @@ def extract_pdf(data: bytes, filename: str) -> DocumentExtract:
     with doc:
         if doc.needs_pass:
             raise ValueError("The document requires a password.")
-        return extract_document(doc, filename)
+        return extract_document(doc, filename, anchor=anchor)
 
 
-def extract_document(doc, filename: str) -> DocumentExtract:
+def extract_document(doc, filename: str, *, anchor=False) -> DocumentExtract:
     limit = min(len(doc), 1_000)
     result = DocumentExtract(filename=filename, page_count=len(doc), scanned_pages=limit,
                              excerpts={section: [] for section in SECTION_TERMS}, tables={})
@@ -75,7 +75,7 @@ def extract_document(doc, filename: str) -> DocumentExtract:
             if match and len(result.excerpts[section]) < 5:
                 excerpt = normalized[max(0, match.start() - 70):match.end() + 250]
                 result.excerpts[section].append((page_number, excerpt))
-        if (table_pages < 35 and matches["Financial statements"].search(normalized)
+        if (table_pages < 35 and (anchor or matches["Financial statements"].search(normalized))
                 and re.search(r"\d[\d,.]{2,}", normalized)):
             table_pages += 1
             try:

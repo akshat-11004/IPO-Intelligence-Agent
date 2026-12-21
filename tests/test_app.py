@@ -9,7 +9,7 @@ from data_sources.models import INDIA, utc_now
 from ui.demo import demo_records
 
 
-APP = Path(__file__).resolve().parents[1] / "app.py"
+APP = Path(__file__).resolve().parents[1] / "archive" / "app.py"
 
 
 def test_phase_one_demo_and_filters(monkeypatch):

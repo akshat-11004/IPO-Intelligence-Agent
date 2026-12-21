@@ -1,2 +1,3 @@
 -r requirements.txt
+-r archive/requirements.txt
 pytest>=8,<10

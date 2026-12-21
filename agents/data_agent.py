@@ -37,13 +37,13 @@ class DataAgent:
     def catalog(self, force: bool = False) -> FeedResult[CatalogFeed]:
         return self.load("catalog", CatalogFeed, self.catalog_provider.catalog, force)
 
-    def detail(self, slug: str) -> FeedResult[IPODetail]:
-        return self.load(f"detail:{slug}", IPODetail, lambda: self.catalog_provider.detail(slug))
+    def detail(self, slug: str, force=False) -> FeedResult[IPODetail]:
+        return self.load(f"detail:{slug}", IPODetail, lambda: self.catalog_provider.detail(slug), force)
 
-    def subscription(self, symbol: str, board: str) -> FeedResult[SubscriptionSnapshot]:
+    def subscription(self, symbol: str, board: str, force=False) -> FeedResult[SubscriptionSnapshot]:
         return self.load(
             f"subscription:{symbol.upper()}:{board}", SubscriptionSnapshot,
-            lambda: self.subscription_provider.subscription(symbol, board),
+            lambda: self.subscription_provider.subscription(symbol, board), force,
         )
 
     def detail_at(self, slug: str, as_of: datetime) -> FeedResult[IPODetail]:

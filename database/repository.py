@@ -85,6 +85,13 @@ class PublicCache:
             )
             append_record(con, "public_feed", key, payload, now, now)
 
+    def opening_profiles(self):
+        """Only public, pre-close observations saved by the opening desk."""
+        with closing(self.connect()) as con:
+            return con.execute(
+                "SELECT payload FROM public_feed WHERE key LIKE 'opening:profile:%' AND payload IS NOT NULL"
+            ).fetchall()
+
     def fail(self, key: str, now: datetime, error: str, retry_at: datetime | None):
         with closing(self.connect()) as con, con:
             con.execute(

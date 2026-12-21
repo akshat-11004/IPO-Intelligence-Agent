@@ -1,12 +1,12 @@
-﻿"""CC BY 4.0 annual IPO statistics from IPO agent by Kredfit."""
+"""CC BY 4.0 annual IPO statistics from IPO agent by Kredfit."""
 import csv
-import io
 import json
 import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from data_sources.base_provider import ProviderError, PublicHTTP
+from data_sources.listing_archive import published_rows
 from data_sources.models import INDIA, utc_now
 from ml.config import DATA_DIR
 from ml.model_registry import atomic_write
@@ -46,21 +46,9 @@ def annual_rows(year, http, cache, today):
     prior = json.loads(path.read_bytes()) if path.exists() else None
     if prior and (year < today.year or prior["date"] == str(today)):
         return prior
-    key = f"ipo-statistics-{year}"
-    base = f"https://ipoagent.kredfit.com/data/{key}/"
     try:
-        info = http.get_json(base + "datapackage.json")
-        if "CC-BY-4.0" not in [item["name"] for item in info["licenses"]]:
-            raise ValueError("Unexpected license")
-        resource = info["resources"][0]
-        fields = {item["name"]: item["description"] for item in resource["schema"]["fields"]}
-        if "opening price" not in fields["listing_price_inr"].lower():
-            raise ValueError("Unverified listing basis")
-        body = http.get_json(base + key + ".csv", csv=True)
-        rows = list(csv.DictReader(io.StringIO(body)))
-        if not rows or len(rows) != resource["rowCount"] or set(rows[0]) != set(fields):
-            raise ValueError("Annual schema or row count mismatch")
-        result = dict(rows=rows, date=str(today), url=info["homepage"], retrieved_at=utc_now().isoformat())
+        rows, homepage = published_rows(year, http)
+        result = dict(rows=rows, date=str(today), url=homepage, retrieved_at=utc_now().isoformat())
         atomic_write(path, json.dumps(result).encode())
         return result
     except (ProviderError, KeyError, ValueError, TypeError, csv.Error):
