@@ -1,6 +1,33 @@
 # IPO Explorer implementation status
 
-Updated 22 December 2026. This replaces the previous roadmap for the active app. [Previous implementation history](archive/IMPLEMENTATION_STATUS.md) and [previous setup](archive/README.md) remain available.
+Updated 23 December 2026. This replaces the previous roadmap for the active app. [Previous implementation history](archive/IMPLEMENTATION_STATUS.md) and [previous setup](archive/README.md) remain available.
+
+## 23 December 2026 market model and backtest
+
+The optional market model is available in the existing dashboard, details, lot calculation and chat. The default remains the issuer-specific comparison. See [market data setup and reproducible training](README.md#market-conditions-and-model-results).
+
+- The current local dataset contains 516 records. 508 have eligible dated labels and 489 have complete training features. The estimated target is the percentage return at the opening trade relative to the final issue price. The current offer may use its labelled upper band before pricing.
+- The 187 walk-forward tests span 1 August 2025 to 11 December 2026. Mean absolute error was 14.72 percentage points for Nifty + VIX, 14.74 for Recent IPOs and 15.17 for an unfiltered trailing median. The comparison is against that baseline only. Both ML ranges covered 61.5% of outcomes.
+- Both medians predicted gains for every test IPO. They had 68.4% directional accuracy, identical to the benchmark, and detected zero of 41 losses. The UI warns about this. No improvement in loss detection was demonstrated. The results come from reconstructed public-event histories and do not establish future performance.
+- The fresh-index model includes Nifty 50, volatility, India VIX and recent IPO features. The fit retained the 20-session trend in the median and gave VIX zero weight. VIX also contributes to a separate volatility warning and intraday sentiment. A recent IPO model can run without index credentials. Intraday and headline sentiment contribute risk warnings only because corresponding historical snapshots were unavailable.
+- The optional [Upstox](https://upstox.com/developer/api-documentation/api-usage-policy/) adapter is for private use. [GDELT](https://www.gdeltproject.org/) supplies public market headlines. Index and headline CSVs stay session-only. No live authenticated broker call was made. GDELT timed out and returned a rate limit on retry. Deterministic tests verified the broker schema, timestamp rejection, sentiment parsing, private fallback and error handling.
+- Python 3.11 ran 179 tests successfully. Streamlit AppTest verified four live catalog cards using the fitted Recent IPOs model, switching to details with the toggle retained, and retrieving walk-forward metrics in chat. Local fitted coefficients and audit rows remain under the ignored models directory. No deployment was performed.
+
+## 23 December 2026 gross outcome range
+
+Dashboard cards now show the estimated total gross profit or loss at the listing open for one allotted lot by default. IPO Details recalculates the range and median for the selected number of allotted lots. The calculation reuses the existing historical opening quartiles and position arithmetic. It assumes sale of all allotted shares at the opening price before fees and taxes. Missing prices, lot sizes or comparable listings leave the range unavailable.
+
+The Python 3.11 suite passed 169 tests. Streamlit AppTest checked four dashboard cards and confirmed that switching from one lot to two doubled the share count and monetary outcomes on the selected IPO. Added tests cover gains, losses, mixed outcomes, break-even, missing lot size and insufficient history.
+
+## 23 December 2026 public filing checks
+
+The dashboard checks both public catalogs before filtering SME offers. Disputed boards stay hidden pending confirmation. Refresh retries disputed issues against SEBI. The [Eco Fuel Systems (India) RHP cover](https://www.sebi.gov.in/sebi_data/attachdocs/dec-2026/1797586397375.pdf#page=1) identifies NSE Emerge. A dated exclusion keeps this issue off the mainboard list even during catalog outages. Conflicting lots and price fields are withheld.
+
+Opening a public company in Details or asking a company question triggers a cached [SEBI RHP lookup](https://www.sebi.gov.in/sebiweb/home/HomeAction.do?doListing=yes&sid=3&smid=11&ssid=15). The public adapter checks addresses, robots rules, file type and size. The parser matches issuer, bid dates and listing venue. For supported text tables it checks the annual period, statement basis, monetary unit and two accounting identities. It reads adjacent balance sheets and cash flows and accepts dated listed-peer P/E disclosures. The app links to the underlying pages. A missing, ambiguous or unsupported filing leaves the affected fields unavailable. Annual figures are extracted locally. The optional Groq explanation and private review flows remain separate.
+
+Public profiles can retain earnings sign, revenue growth and P/E captured by the pre-close cutoff. No historical data was backfilled using later filings. The opening range formula, demand sources and three-page navigation remain unchanged.
+
+Python 3.11 ran 165 tests including 13 new filing tests. Ruff checked the changed Python files. Streamlit AppTest opened the live dashboard, Sagar's company and financial sections, and a financial chat question with the external chat provider disabled. Public checks recovered three annual periods for Sagar Defence Engineering, Krishna Buildspace, Supreet Chemicals and Anjali LabTech across the 22 and 23 December checks. The latest check withheld Transline Technologies financials because no unique recent SEBI match was available. Krishna's separate peer tables were excluded. The first PDF download can take over a minute. No cloud deployment or live Groq call was performed.
 
 ## Current scope
 
@@ -14,7 +41,7 @@ Updated 22 December 2026. This replaces the previous roadmap for the active app.
 
 The former Streamlit entry point and dependency list are in `archive/app.py` and `archive/requirements.txt`. Existing UI regression tests target that entry point. The isolated `ml/` module, `agents/ml_tools.py`, `ui/ml_pages.py`, previous strategy, scoring, monitoring and historical services remain available outside the active app. There was no separate implemented backtesting engine. No trained artifact, signing key, historical dataset or prior report was removed or promoted. No training or backtest ran on the real data during this refactor.
 
-The active app excludes prediction probabilities, ML pages, performance and comparison tables, training controls, strategy settings, suitability scores and GMP. Its requirements omit scikit-learn, joblib, yfinance, Plotly and explicit PyArrow installation. Full regression testing uses `requirements-dev.txt` with the archived dependencies.
+The active app excludes prediction probabilities, legacy ML pages, training controls, strategy settings, suitability scores and GMP. Its requirements omit scikit-learn, joblib, yfinance, Plotly and explicit PyArrow installation. Full regression testing uses `requirements-dev.txt` with the archived dependencies.
 
 ## Verification
 

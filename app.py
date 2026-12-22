@@ -8,6 +8,7 @@ import streamlit as st
 from agents.data_agent import DataAgent, merge_records
 from agents.groq_client import GroqClient
 from agents.opening_agent import Desk, Evidence
+from agents.opening_filings import ExcludedOffer
 from config.settings import (
     cache_path,
     public_enabled,
@@ -17,6 +18,7 @@ from config.settings import (
 from data_sources.models import utc_now
 from database.repository import PublicCache
 from services.opening import Rules
+from ui.market import market_panel
 from ui.opening import CHAT, DASH, DETAILS, assistant, details, navigate, when
 from ui.opening_inputs import private_entries
 from ui.opening_summary import dashboard
@@ -69,10 +71,12 @@ IPO Explorer <span>India mainboard</span></div>""",
         except (sqlite3.Error, OSError):
             st.warning("Public cache unavailable. Use private entries below.")
     with st.spinner("Checking mainboard IPOs…"):
-        desk = Desk(agent, rules, refresh, subscription_enabled())
+        desk = Desk(agent, rules, refresh, subscription_enabled(), filings=page in (DETAILS, CHAT))
     for warning in desk.warnings:
         st.warning(warning)
     state = st.session_state
+    if agent:
+        market_panel(desk)
     rows, _ = merge_records(desk.public + state.get("private", []))
     records = {
         x.slug or f"{x.name}|{x.open_date}|{x.symbol}": x
@@ -82,7 +86,15 @@ IPO Explorer <span>India mainboard</span></div>""",
     evidence = state.setdefault("evidence", {})
 
     def report(key):
-        return desk.report(records[key], evidence.setdefault(key, Evidence()), state.get("references", []))
+        try:
+            return desk.report(
+                records[key], evidence.setdefault(key, Evidence()), state.get("references", [])
+            )
+        except ExcludedOffer as excluded:
+            st.warning(f"{excluded} has a non-mainboard classification. Choose another IPO.")
+            if page == DASH:
+                return None
+            st.stop()
 
     if page == DASH:
         dashboard(records, report, rules.minimum, navigate, DETAILS)
@@ -104,7 +116,11 @@ IPO Explorer <span>India mainboard</span></div>""",
                 key="picker",
             )
             state.selected = key
-            details(key, report(key), evidence[key], desk, client)
+            with st.spinner(
+                "Checking the prospectus and annual figures. A first download can take a moment."
+            ):
+                selected_report = report(key)
+            details(key, selected_report, evidence[key], desk, client)
         else:
             st.info("No IPO selected. Add an IPO below or refresh the public data.")
     if page != CHAT:

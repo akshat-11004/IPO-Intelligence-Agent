@@ -6,8 +6,10 @@ from agents.opening_agent import daily_stage, stamp
 from agents.opening_chat import ask, rupees, when
 from ui.opening_inputs import evidence_inputs
 from ui.opening_summary import (
-    card,
     financial_description,
+    gross_range,
+    identity_header,
+    provenance,
     range_description,
     scenarios,
 )
@@ -41,6 +43,22 @@ def valuation(r):
     else:
         st.caption("A positive annual EPS and recent dated industry peers are needed for a comparison.")
 
+    if r.peers:
+        st.caption("Listed companies used for the peer comparison")
+        st.dataframe(
+            [
+                {
+                    "Company": p.company,
+                    "P/E": number(p.pe),
+                    "Price date": day(p.source.observed_at),
+                    "Source": p.source.name,
+                    "PDF page": p.source.page,
+                }
+                for p in r.peers
+            ],
+            hide_index=True,
+        )
+
 
 def demand(r):
     st.caption(
@@ -72,15 +90,16 @@ def demand(r):
 
 def details(key, r, evidence, desk, client):
     with st.container(key="breakdown"):
-        card(r, desk.rules.minimum, False)
+        st.markdown(identity_header(r), unsafe_allow_html=True)
         lots = int(st.number_input("Allotted lots", min_value=1, max_value=100000, value=1, key="lots" + key))
         position = r.position(lots)
         if position:
             st.write(f"**{rupees(position.investment)} invested** across {position.shares * lots:,} shares")
-        if r.comparison.prices:
+        st.markdown(gross_range(r, desk.rules.minimum, lots) + provenance(r), unsafe_allow_html=True)
+        if r.display.prices:
             st.markdown(scenarios(r, lots), unsafe_allow_html=True)
             st.caption(
-                "The middle row is the median. These scenarios exclude charges and taxes. Losses can exceed the lower scenario."
+                "Assumes all allotted shares are sold at the listing open, before fees and taxes. The middle row shows the estimated median. Losses can exceed the lower scenario."
             )
         else:
             st.caption("Use the calculator below to explore a price of your choice.")
@@ -115,15 +134,20 @@ def details(key, r, evidence, desk, client):
     x = r.ipo
     st.subheader("What to check")
     with st.expander("How the range works"):
-        if r.comparison.returns:
-            lo, mid, hi = r.comparison.returns
+        if r.display.returns:
+            lo, mid, hi = r.display.returns
             st.write(f"Return range **{lo:+.1%} to {hi:+.1%}**, with a median of {mid:+.1%}.")
-        st.write(r.comparison.basis)
-        st.write(
-            f"We look back {desk.rules.months} months and require at least {desk.rules.minimum} peers. "
-            "We apply the 25th, middle and 75th percentile opening returns to the issue price. "
-            "This shows the middle half of past outcomes. It does not guarantee a price."
-        )
+        st.write(r.display.basis)
+        if r.projection:
+            st.write(
+                "The model estimates the 25th, 50th and 75th percentiles of opening returns under similar market conditions. All IPOs share these market inputs. Each offer uses its own price and lot size."
+            )
+        else:
+            st.write(
+                f"We look back {desk.rules.months} months and require at least {desk.rules.minimum} peers. "
+                "We apply the 25th, middle and 75th percentile opening returns to the issue price. "
+                "This shows the middle half of past outcomes. It does not guarantee a price."
+            )
         st.write(
             f"Listing date · {day(x.listing_date)}   |   Sector · {x.sector or MISSING}   |   Industry · {x.industry or MISSING}"
         )
@@ -132,6 +156,24 @@ def details(key, r, evidence, desk, client):
             f"Offer size · {number(x.issue_size_cr)}   |   Fresh issue · {number(x.fresh_issue_cr)}   |   Offer for sale · {number(x.ofs_cr)} (₹ crore)"
         )
     title, reason = financial_description(r)
+    if r.filing and r.filing.board == "Mainboard":
+        st.caption(
+            f"Mainboard confirmed in the SEBI prospectus. Retrieved {when(r.filing.source.retrieved_at)}."
+        )
+        if r.filing.sections or r.filing.company_id:
+            with st.expander("About the company"):
+                if r.filing.company_id:
+                    st.text(f"Corporate identification number   {r.filing.company_id}")
+                st.caption("Read the company disclosures in the original prospectus.")
+                for name, page in r.filing.sections.items():
+                    st.markdown(f"[{name} (PDF page {page})]({r.filing.source.url}#page={page})")
+        if r.filing.pages:
+            st.markdown(
+                " / ".join(
+                    f"[{name} (p. {page})]({r.filing.source.url}#page={page})"
+                    for name, page in r.filing.pages.items()
+                )
+            )
     with st.expander("Financial performance - " + title):
         st.write(reason)
         if r.financial.years:
@@ -140,6 +182,7 @@ def details(key, r, evidence, desk, client):
                 rows.append(
                     {
                         "Year ended": str(y.year.period_end),
+                        "Source": y.year.source.name,
                         "Revenue": number(y.amounts_cr["revenue"]),
                         "Net profit": number(y.amounts_cr["pat"]),
                         "Revenue growth": number(y.revenue_growth, "%"),
@@ -217,7 +260,7 @@ def details(key, r, evidence, desk, client):
         sources = (
             list(x.sources.values())
             + [y.year.source for y in r.financial.years]
-            + [p.source for p in evidence.peers + evidence.allocations]
+            + [p.source for p in r.peers + evidence.allocations]
             + [i.source for i in r.demand.history]
         )
         for s in {s.model_dump_json(): s for s in sources}.values():
@@ -277,7 +320,8 @@ def assistant(records, report, client):
         context = mentions or [k for k in (first, second) if k] or (turns[-1][2] if turns else [])
         if len(mentions) == 1 and first and first != mentions[0] and "compar" in query.lower():
             context = [first, *mentions]
-        reports = [report(k) for k in context[:2] if k in records]
+        with st.spinner("Checking company data and filings..."):
+            reports = [report(k) for k in context[:2] if k in records]
         history = [(q, a.text) for q, a, _ in turns if not a.topic and not a.warning]
         answer = ask(query, reports, client, history, turns[-1][1] if turns else None)
         turns.append((query, answer, context))

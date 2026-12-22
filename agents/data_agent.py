@@ -13,7 +13,6 @@ from data_sources.models import IPO, IPODetail, utc_now
 from data_sources.subscription_provider import IPOMarketsProvider, SubscriptionSnapshot
 from database.repository import PublicCache
 
-
 T = TypeVar("T", bound=BaseModel)
 LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +32,8 @@ class DataAgent:
         self.catalog_provider = IPOListProvider(http)
         self.subscription_provider = IPOMarketsProvider(http)
         self.lock = RLock()
+        # A slow prospectus download must not block unrelated dashboard requests.
+        self.filing_lock = RLock()
 
     def catalog(self, force: bool = False) -> FeedResult[CatalogFeed]:
         return self.load("catalog", CatalogFeed, self.catalog_provider.catalog, force)
@@ -60,8 +61,8 @@ class DataAgent:
         payload, fetched_at = entry
         return FeedResult(model.model_validate_json(payload), fetched_at)
 
-    def load(self, key: str, model: type[T], fetch: Callable[[], T], force=False) -> FeedResult[T]:
-        with self.lock:
+    def load(self, key: str, model: type[T], fetch: Callable[[], T], force=False, *, ttl=None) -> FeedResult[T]:
+        with self.filing_lock if key.startswith("sebi:") else self.lock:
             feed = key.split(":", 1)[0]
             now = utc_now()
             cached = self.cache.get(key)
@@ -74,7 +75,7 @@ class DataAgent:
             if cached:
                 paused = cached.retry_at is not None and now < cached.retry_at
                 too_soon = now - cached.attempted_at < timedelta(minutes=2)
-                fresh = cached_data is not None and cached.fetched_at and now - cached.fetched_at < self.ttl
+                fresh = cached_data is not None and cached.fetched_at and now - cached.fetched_at < (ttl or self.ttl)
                 if paused or too_soon or (fresh and not force and cached.error is None):
                     LOGGER.info("ipo_cache_lookup", extra={"feed": feed, "cache_hit": cached_data is not None})
                     message = cached.error

@@ -326,3 +326,38 @@ def test_card_shows_scenario_sign_and_allotted_lots():
     html = scenarios(report, 2)
     assert "450 loss" in html and "250 gain" in html
     assert outcome(Decimal(0)) == "Break even"
+
+
+def test_total_gross_range_uses_all_shares_and_reports_missing_data():
+    from ui.opening_summary import gross_range
+
+    report = calculate(issue(), sample(), Evidence(), Rules(), NOW)
+    one = gross_range(report, 8, 1)
+    two = gross_range(report, 8, 2)
+    assert "225 loss" in one and "125 gain" in one and "50 loss" in one
+    assert "2 allotted lots" in two and "20 shares" in two
+    assert "450 loss" in two and "250 gain" in two and "100 loss" in two
+    report.ipo.lot_size_shares = None
+    assert "Shares per lot are missing" in gross_range(report, 8, 1)
+    report = calculate(issue(), sample()[:2], Evidence(), Rules(), NOW)
+    unavailable = gross_range(report, 8, 1)
+    assert "2 of the 8" in unavailable and "gross-bounds" not in unavailable
+
+
+@pytest.mark.parametrize(
+    "prices, expected, absent",
+    [
+        ([100, 100, 100], "Break even", "gain"),
+        ([80, 85, 90], "200 loss", "gain"),
+        ([110, 115, 120], "200 gain", "loss"),
+    ],
+)
+def test_range_labels_same_sign_and_break_even(prices, expected, absent):
+    from ui.opening_summary import gross_range
+
+    report = calculate(issue(), sample(), Evidence(), Rules(), NOW)
+    report.comparison.prices = list(map(Decimal, prices))
+    bounds = gross_range(report, 8, 1).split('class="gross-bounds">')[1].split("</div>")[0]
+    assert expected in bounds and absent not in bounds
+    if prices[0] == prices[-1]:
+        assert bounds.count("Break even") == 1

@@ -9,7 +9,6 @@ import requests
 
 from data_sources.models import utc_now
 
-
 USER_AGENT = "IPOIntelligenceAgent/1.0"
 TRANSIENT = {408, 500, 502, 503, 504}
 
@@ -78,6 +77,10 @@ class PublicHTTP:
             raise
 
     def fetch_json(self, url: str, origin: str, now, *, csv=False):
+        self.check_access(url, origin, now)
+        return self.read_json(url, origin, csv=csv)
+
+    def check_access(self, url, origin, now):
         parts = urlsplit(url)
         if origin not in self.robots or now >= self.robots[origin][0]:
             robots_url = origin + "/robots.txt"
@@ -100,11 +103,14 @@ class PublicHTTP:
             if rate and rate.requests:
                 delay = max(delay, rate.seconds / rate.requests)
             self.robots[origin] = (now + timedelta(hours=1), parser, rules, delay, time.monotonic())
-        expiry, parser, rules, delay, last_request = self.robots[origin]
+        _, parser, rules, delay, last_request = self.robots[origin]
         path = parts.path + (f"?{parts.query}" if parts.query else "")
         if not parser.can_fetch(USER_AGENT, url) or any(re.match(rule, path) for rule in rules):
             raise ProviderError("The provider’s robots policy disallows this request.")
         time.sleep(max(0, last_request + delay - time.monotonic()))
+
+    def read_json(self, url, origin, *, csv=False):
+        expiry, parser, rules, delay, _ = self.robots[origin]
         try:
             response = self.request(url, "text/csv" if csv else "application/json")
         finally:

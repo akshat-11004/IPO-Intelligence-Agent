@@ -4,10 +4,15 @@ from statistics import mean, median
 from pydantic import BaseModel, Field
 
 from config.strategy import StrategyConfig
-from data_sources.analysis_models import Basis, CapitalInputs, FinancialYear, Peer, Reference
+from data_sources.analysis_models import (
+    Basis,
+    CapitalInputs,
+    FinancialYear,
+    Peer,
+    Reference,
+)
 from data_sources.models import INDIA
 from services.demand import PriceBasis
-
 
 MONEY_FIELDS = (
     "revenue", "pat", "ebitda", "ebit", "operating_cash_flow", "debt", "equity",
@@ -79,8 +84,8 @@ def analyse_financials(rows: list[FinancialYear], as_of: datetime, config: Strat
         result.unknown = ["Verified annual statements"]
         return result
     latest_period = verified[-1].period_end
-    result.basis = ("Consolidated" if any(row.basis == "Consolidated" and row.period_end == latest_period
-                                        for row in verified) else "Standalone")
+    available = {row.basis for row in verified if row.period_end == latest_period}
+    result.basis = next(b for b in ("Consolidated", "Standalone", "Restated as filed") if b in available)
     selected = {row.period_end: row for row in verified if row.basis == result.basis}
     for row in list(selected.values())[-3:]:
         amounts = {field: row.in_crore(field) for field in MONEY_FIELDS}

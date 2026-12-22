@@ -63,6 +63,7 @@ def annual(http, year):
 
 class Index(BaseModel):
     records: dict[str, IPO]
+    nonmain: list[IPO] = Field(default_factory=list)
 
 
 def index(http):
@@ -70,11 +71,11 @@ def index(http):
     if not isinstance(data, dict) or not isinstance(data.get("issues"), list):
         raise ProviderError("Unexpected index")
     source = Source(name="ipos.markets", url=INDEX, snapshot_at=data.get("generated"), retrieved_at=utc_now())
-    records = {}
+    records, nonmain = {}, []
     for r in data["issues"]:
         if (
             not isinstance(r, dict)
-            or r.get("board") != "mainboard"
+            or r.get("board") not in ("mainboard", "sme")
             or r.get("offer_type") != "ipo"
             or r.get("partly_paid")
         ):
@@ -86,6 +87,20 @@ def index(http):
                 or not r.get("close")
                 or EXCLUDED.search(r["name"])
             ):
+                continue
+            if r["board"] == "sme":
+                nonmain.append(
+                    IPO.attributed(
+                        IPOFields(
+                            name=r["name"],
+                            board="SME",
+                            symbol=r.get("symbol"),
+                            open_date=r["open"],
+                            close_date=r["close"],
+                        ),
+                        source,
+                    )
+                )
                 continue
             band = re.findall(r"\d+(?:\.\d+)?", str(r.get("band")).replace(",", ""))
             low, high = band if len(band) == 2 else (None, None)
@@ -106,9 +121,9 @@ def index(http):
             records[r["slug"]] = IPO.attributed(fields, source)
         except (KeyError, ValueError, TypeError):
             continue
-    if not records:
+    if not records and not nonmain:
         raise ValueError("Empty issue index")
-    return Index(records=records)
+    return Index(records=records, nonmain=nonmain)
 
 
 class Disclosure(BaseModel):

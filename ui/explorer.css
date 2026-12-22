@@ -24,6 +24,9 @@
 .terms b {font-size:1.07rem;color:#183548;font-variant-numeric:tabular-nums}
 .insight {min-height:6.45rem;border-radius:12px;padding:.88rem 1rem;background:#eef5f7;color:#213f55;line-height:1.43;font-size:.93rem;overflow-wrap:anywhere}
 .insight b {display:block;font-size:1rem;margin-bottom:.22rem}
+.gross-bounds {display:flex;flex-wrap:wrap;gap:.15rem .52rem;align-items:baseline;margin:.35rem 0;font-variant-numeric:tabular-nums}
+.gross-bounds strong {font-size:clamp(1.08rem,2.1vw,1.32rem);letter-spacing:-.02em}
+.gross-range small {display:block;margin-top:.22rem;color:#475f70}
 .insight.notice {background:#fff5e3;color:#754609}
 .footnote {justify-content:space-between;font-size:.8rem;color:#526778;gap:.6rem;flex-wrap:wrap;margin:.9rem 0 .6rem}
 .footnote .old {color:#984b00;font-weight:700}

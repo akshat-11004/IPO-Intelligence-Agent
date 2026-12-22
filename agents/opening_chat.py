@@ -21,7 +21,17 @@ def when(value):
 
 class Question(BaseModel):
     topic: Literal[
-        "range", "lots", "why", "demand", "financial", "valuation", "risks", "compare", "anchor", "terms"
+        "market",
+        "range",
+        "lots",
+        "why",
+        "demand",
+        "financial",
+        "valuation",
+        "risks",
+        "compare",
+        "anchor",
+        "terms",
     ]
     lots: int = Field(1, ge=1, le=100000)
     hypothetical: float | None = Field(None, ge=0, allow_inf_nan=False)
@@ -35,14 +45,14 @@ class Answer(BaseModel):
 
 
 def opening(args: Question, report: Report) -> Answer:
-    r, ipo, result = report, report.ipo, report.comparison
+    r, ipo, result = report, report.ipo, report.display
     lines = [ipo.name, f"{r.assumption} · {rupees(r.price)}"]
     if args.topic in ("range", "why", "compare", "lots", "terms"):
-        lines.append(f"{len(result.peers)} comparable IPOs. {result.basis}")
+        lines.append(result.basis if r.projection else f"{len(result.peers)} comparable IPOs. {result.basis}")
         if result.prices:
             lo, mid, hi = map(rupees, result.prices)
             lines.append(
-                f"Historical opening range {lo} to {hi}, median {mid}. Actual prices can fall outside this range."
+                f"Estimated opening range {lo} to {hi}, median {mid}. Actual prices can fall outside this range."
             )
         else:
             lines.append("Insufficient comparable IPO data.")
@@ -69,10 +79,53 @@ def opening(args: Question, report: Report) -> Answer:
             lines.append(
                 f"Bidding {ipo.open_date or 'unknown'} to {ipo.close_date or 'unknown'}. Listing {ipo.listing_date or 'unknown'}."
             )
-        if args.topic == "why":
+            if ipo.sector or ipo.industry:
+                lines.append("Industry or sector - " + (ipo.industry or ipo.sector))
+            if r.filing and r.filing.company_id:
+                lines.append(f"Corporate identification number {r.filing.company_id}.")
+            if r.filing and r.filing.sections:
+                lines.append(f"SEBI prospectus retrieved {when(r.filing.source.retrieved_at)}.")
+                lines.extend(
+                    f"{name} - {r.filing.source.url}#page={page}" for name, page in r.filing.sections.items()
+                )
+        if args.topic == "why" and r.projection:
+            lines.append(
+                "Quantile regression estimates market-wide opening returns. The offer price and allotted shares convert them into rupee outcomes."
+            )
+        elif args.topic == "why":
             lines.append(
                 "We apply the 25th, 50th and 75th percentiles of past opening returns to the price above."
             )
+    if args.topic == "market":
+        ctx = r.context
+        if ctx:
+            lines.append(
+                f"At {when(ctx.at)}. Live sentiment {ctx.mood}. Market news {ctx.news_tone} ({ctx.news.source if ctx.news else 'no feed'})."
+            )
+            for q in ctx.quotes.values():
+                lines.append(
+                    f"{q.index} {q.value:.2f}, {q.change:+.2f}% vs previous close. Upstox {when(q.source.observed_at)}."
+                )
+            for key, label in (("nifty_20", "Nifty 50 over 20 sessions"), ("vix", "India VIX")):
+                value = ctx.features.get(key)
+                series = "Nifty 50" if key == "nifty_20" else "India VIX"
+                rows = [x for x in ctx.market.history if x.series == series]
+                if value is None or not rows:
+                    lines.append(label + " unavailable.")
+                else:
+                    suffix = "%" if key == "nifty_20" else ""
+                    lines.append(
+                        f"{label} {value:.2f}{suffix} as of {rows[-1].session}, {rows[-1].source.name}."
+                    )
+            lines.extend(ctx.risks())
+            active = ctx.selected()
+            if active:
+                s = active.scores
+                lines.append(
+                    f"{active.model.name} model, {s.tested} walk-forward tests. Mean absolute error {s.mae:.2f} percentage points. Direction correct {s.direction:.1f}%. Range coverage {s.coverage:.1f}%. The median identified {s.losses_identified} of {s.losses} losing listings."
+                )
+        else:
+            lines.append("Market data unavailable.")
     if args.topic in ("demand", "compare"):
         for key, item in r.demand.categories.items():
             if item.value is None:
@@ -86,16 +139,48 @@ def opening(args: Question, report: Report) -> Answer:
     if args.topic in ("financial", "compare"):
         lines.append("Financial assessment · " + r.rating)
         for year in r.financial.years:
+            revenue = year.amounts_cr["revenue"]
             profit = year.amounts_cr["pat"]
+            source = year.year.source
             lines.append(
                 f"{year.year.period_end} · "
+                + (f"Revenue {rupees(revenue)} crore. " if revenue is not None else "")
                 + (f"Net profit {rupees(profit)} crore." if profit is not None else "Profit unavailable.")
             )
+            if year.revenue_growth is not None:
+                lines.append(f"Revenue growth {year.revenue_growth:+.1f}%.")
+            for field, description in (
+                ("operating_cash_flow", "Operating cash flow"),
+                ("debt", "Borrowings"),
+            ):
+                amount = year.amounts_cr[field]
+                lines.append(
+                    f"{description} {rupees(amount)} crore."
+                    if amount is not None
+                    else f"{description} unavailable."
+                )
+            if year.year.eps_inr is not None:
+                lines.append(f"EPS {rupees(year.year.eps_inr)}.")
+            if source.page and not (r.filing and source.url == r.filing.source.url):
+                lines.append(f"{source.name}, page {source.page}, retrieved {when(source.retrieved_at)}.")
+        if (
+            r.filing
+            and r.filing.pages
+            and any(y.year.source.url == r.filing.source.url for y in r.financial.years)
+        ):
+            pages = ", ".join(f"{name} page {page}" for name, page in r.filing.pages.items())
+            lines.append(f"{r.filing.source.name}, {pages}, retrieved {when(r.filing.source.retrieved_at)}.")
         lines.extend(r.notes)
     if args.topic in ("valuation", "compare"):
         lines.append(
             f"Offer P/E {round(r.pe, 2) if r.pe is not None else 'unavailable'}. Peer median P/E {r.peer_pe or 'unavailable'}."
         )
+        if r.peers:
+            lines.extend(
+                f"{p.company} P/E {p.pe:g} as of {p.source.observed_at.astimezone(INDIA):%d %b %Y} ({p.source.name})."
+                for p in r.peers
+                if p.pe is not None
+            )
         if r.pe and r.peer_pe:
             lines.append(f"Difference from peers {(r.pe / r.peer_pe - 1) * 100:+.1f}%.")
     if args.topic == "anchor":
@@ -111,18 +196,20 @@ def opening(args: Question, report: Report) -> Answer:
 
 TOOLS = {name: (Question, opening, Answer) for name in Question.model_fields["topic"].annotation.__args__}
 ROUTES = {
+    "market": r"nifty|vix|sentiment|market trend|market news|news sentiment|backtest|model accuracy",
     "compare": r"compare\b|comparison|versus|\bvs\b",
     "anchor": r"anchor",
     "risks": r"risk|downside",
     "valuation": r"valuation|expensive|cheap|competitor|p/e|pe ratio",
     "demand": r"subscr|institution|demand|qib|nii|retail",
-    "financial": r"profitable|profitability|profit growth|financial|revenue|margin|debt|earnings|cash flow",
+    "financial": r"net profit|eps\b|profit after tax|profitable|profitability|profit growth|financial|revenue|margin|debt|earnings|cash flow",
     "why": r"why|how.*estimat|comparable|method",
     "lots": r"lot|profit|earn|lose|loss|pnl|receive|allotted|what if",
     "range": r"open|listing price|range|return|estimate",
-    "terms": r"issue price|band|date|details|when",
+    "terms": r"issue price|band|date|details|when|company profile|business|management|prospectus|use of funds|industry|sector|about (?:this|the) company",
 }
 EXPLAIN = {
+    "market": "Live moves and headlines flag risks. Backtest accuracy is not a probability of profit.",
     "range": "The middle half of comparable opening returns sets this range. A single IPO can open well outside it.",
     "lots": "Each extra allotted lot increases gains and losses by the same amount for a given price move.",
     "demand": "QIB measures institutional bids relative to shares reserved for institutions. Bids can change until closing.",
@@ -140,7 +227,7 @@ def ask(query, reports, client, history=(), previous=None):
     text = client.redact(query.strip())[:750]
     lower = text.casefold()
     if re.search(
-        r"guarantee|probabilit|buy or sell|should i (buy|sell|apply)|chance of|live (stock|share|market)|current (stock|share) price",
+        r"guarantee|probabilit|buy or sell|should i (buy|sell|apply)|chance of|live (stock|share) price|current (stock|share) price",
         lower,
     ):
         return Answer(
@@ -226,10 +313,12 @@ def ask(query, reports, client, history=(), previous=None):
         result.model_validate(fn(args, report)) for report in reports[: 2 if topic == "compare" else 1]
     ]
     warning, explanation = "", EXPLAIN[topic]
+    if reports[0].projection and topic in ("range", "why"):
+        explanation = "The ML range reflects market conditions shared by all eligible offers."
     if client.configured:
         # Only send abstract tool states. The output is constrained to vetted, applicable clauses.
         options = [explanation, "Check the publication times in IPO Details before relying on these figures."]
-        if any(not r.comparison.prices for r in reports):
+        if any(not r.display.prices for r in reports):
             options.append("There are too few comparable listings to support a price range.")
         try:
             reply = client.complete(
@@ -243,7 +332,7 @@ def ask(query, reports, client, history=(), previous=None):
                         "content": json.dumps(
                             {
                                 "topic": topic,
-                                "range_available": [bool(r.comparison.prices) for r in reports],
+                                "range_available": [bool(r.display.prices) for r in reports],
                                 "options": options,
                             }
                         ),

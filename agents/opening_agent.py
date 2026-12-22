@@ -6,6 +6,8 @@ from decimal import Decimal
 from pydantic import AwareDatetime, BaseModel, Field
 
 from agents.data_agent import merge_records
+from agents.market_agent import Context
+from agents.opening_filings import ExcludedOffer, load_filing, reviewed_sme
 from config.strategy import default_strategy
 from data_sources.analysis_models import (
     FinancialYear,
@@ -29,6 +31,8 @@ from data_sources.opening_provider import (
     disclosure,
     index,
 )
+from data_sources.rhp_statements import Filing
+from data_sources.sebi import filing_key
 from services.demand import SubscriptionResult, analyse_subscription, issue_price
 from services.fundamentals import (
     FinancialResult,
@@ -72,6 +76,15 @@ class Report:
     summary: Disclosure | None
     warnings: list[str]
     now: datetime
+    filing: Filing | None = None
+    peers: list[ComparablePeer] = field(default_factory=list)
+
+    context: Context | None = None
+    projection: Range | None = None
+
+    @property
+    def display(self):
+        return self.projection or self.comparison
 
     def position(self, lots=1):
         if self.price and self.ipo.lot_size_shares:
@@ -169,6 +182,7 @@ def calculate(ipo, history, evidence, rules, now, extra=None, docs=None, warning
         extra,
         warnings,
         now,
+        peers=valuation.peers,
     )
 
 
@@ -194,9 +208,12 @@ class PublicProfile(BaseModel):
     industry: str | None
     qib: float | None = Field(ge=0, allow_inf_nan=False)
     source: str
+    profitable: bool | None = None
+    growth: float | None = None
+    pe: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
-def record_profile(cache, issue, observations, now):
+def record_profile(cache, issue, observations, now, filing=None):
     if not issue.listing_date or not issue.close_date or not issue.open_date:
         return
     cutoff = datetime.combine(issue.close_date, time(14), INDIA)
@@ -222,6 +239,18 @@ def record_profile(cache, issue, observations, now):
         if source and Reference.from_source(source).known_at(now):
             return getattr(issue, key)
 
+    metrics = {}
+    if filing and filing.board == "Mainboard" and filing.source.known_at(now):
+        financial = analyse_financials(filing.years, now, default_strategy())
+        if financial.years and not financial.stale:
+            latest = financial.years[-1]
+            profit = latest.amounts_cr["pat"]
+            price = known("issue_price_inr") or known("price_band_max_inr")
+            metrics = {
+                "profitable": profit > 0 if profit is not None else None,
+                "growth": latest.revenue_growth,
+                "pe": ratio(float(price), latest.year.eps_inr) if price and profit and profit > 0 else None,
+            }
     profile = PublicProfile(
         name=issue.name,
         listed=issue.listing_date,
@@ -230,9 +259,11 @@ def record_profile(cache, issue, observations, now):
         sector=known("sector"),
         industry=known("industry"),
         qib=qib,
-        source=str(demand.source.url if qib is not None else issue.sources["name"].url),
+        source=str(demand.source.url if qib is not None else issue.sources["name"].url)
+        + (f" + {filing.source.url}#page={latest.year.source.page}" if metrics else ""),
+        **metrics,
     )
-    if not (profile.sector or profile.industry or qib is not None):
+    if not (metrics or profile.sector or profile.industry or qib is not None):
         return
     key = f"opening:profile:{identity(issue.name)}:{issue.listing_date}"
     old = cache.get(key)
@@ -256,13 +287,16 @@ def attach_profiles(rows, saved):
         if profile:
             row.decision, row.published = profile.decision, profile.published
             row.sector, row.industry, row.qib = profile.sector, profile.industry, profile.qib
+            row.growth, row.profitable, row.pe = profile.growth, profile.profitable, profile.pe
             row.source += " + " + profile.source
 
 
 class Desk:
     """One public universe per rerun. Private rows are merged only after public calls."""
 
-    def __init__(self, agent, rules, refresh=False, cross_check=False):
+    def __init__(self, agent, rules, refresh=False, cross_check=False, filings=False):
+        self.filings, self.saved_filings = filings, {}
+        self.context, self.ml_enabled = None, False
         self.agent, self.rules, self.refresh = agent, rules, refresh
         self.cross_check = cross_check
         self.http = PublicHTTP()
@@ -277,15 +311,41 @@ class Desk:
         )
         if alternate:
             self.market = alternate.records
-        self.public = [x for x in (primary.records if primary else []) if self.active(x)]
+        catalog = primary.records if primary else []
+        excluded = [x for x in catalog if x.board in ("SME", "SSE")]
+        if alternate:
+            excluded.extend(alternate.nonmain)
+        candidates = [x for x in catalog if self.active(x)]
         self.prefer_alt = bool(
             primary
             and alternate
             and any("Using saved data" in m and "The IPO List" in m for m in self.warnings)
         )
         for issue in self.market.values():
-            if self.active(issue) and not any(matching(issue, x) for x in self.public):
-                self.public.append(issue)
+            if self.active(issue) and not any(matching(issue, x) for x in candidates):
+                candidates.append(issue)
+        for issue in candidates:
+            try:
+                saved = agent.saved_at(filing_key(issue), Filing, utc_now()).data
+            except (sqlite3.Error, OSError, ValueError, AttributeError):
+                saved = None
+            disputed = any(matching(issue, x) for x in excluded)
+            if disputed and refresh:
+                checked = self.fetch(
+                    "SEBI board check",
+                    lambda issue=issue: load_filing(agent, self.http, issue, {}, refresh),
+                )
+                saved = checked or saved
+            if isinstance(saved, Filing):
+                if saved.board == "SME":
+                    continue
+                self.saved_filings[filing_key(issue)] = saved
+            if disputed and not (isinstance(saved, Filing) and saved.board == "Mainboard"):
+                self.warnings.append(
+                    f"{issue.name} hidden because the sources disagree about its listing board."
+                )
+                continue
+            self.public.append(issue)
         self.public, _ = merge_records(self.public)
         self.public.sort(key=lambda x: x.open_date or self.today)
         if self.public:
@@ -294,6 +354,7 @@ class Desk:
     def active(self, ipo):
         return (
             ipo.board == "Mainboard"
+            and not reviewed_sme(ipo)
             and not EXCLUDED.search(ipo.name)
             and ipo.status(self.today) in ("Upcoming", "Open")
         )
@@ -311,7 +372,10 @@ class Desk:
             if result.fetched_at:
                 self.receipts.append((label, result.fetched_at))
             return result.data
-        except (sqlite3.Error, OSError, ProviderError, ValueError, TypeError, AttributeError, KeyError):
+        except ProviderError as exc:
+            messages.append(f"{label} - {exc}")
+            return None
+        except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError, KeyError):
             messages.append(f"{label} unavailable. Check the source or add verified figures.")
             return None
 
@@ -339,6 +403,7 @@ class Desk:
     def enrich(self, public):
         notes, docs, observations, extra = [], {}, [], None
         issue = public
+        checks = [public]
         possible = [(slug, x) for slug, x in self.market.items() if matching(public, x)]
         if len(possible) == 1:
             slug, alt = possible[0]
@@ -362,16 +427,53 @@ class Desk:
                     alternatives.insert(0, public)
                 else:
                     alternatives.append(public)
+            checks.extend(alternatives)
             issue = merge_records(alternatives)[0][-1]
         if public.slug:
             detail = self.fetch(
                 "Offer documents", lambda: self.agent.detail(public.slug, self.refresh), notes
             )
+            if detail and matching(public, detail.ipo) and detail.ipo.board in ("SME", "SSE"):
+                raise ExcludedOffer(public.name)
             if detail and matching(public, detail.ipo):
+                checks.append(detail.ipo)
                 newer = stamp(detail.ipo.sources["name"]) >= stamp(issue.sources["name"])
                 issue = merge_records([issue, detail.ipo] if newer else [detail.ipo, issue])[0][-1]
                 observations.extend(published_detail(detail))
                 docs.update(detail.documents)
+        for key, label in (
+            ("lot_size_shares", "lot size"),
+            ("price_band_max_inr", "upper price band"),
+            ("price_band_min_inr", "lower price band"),
+            ("issue_price_inr", "final issue price"),
+        ):
+            values = {getattr(row, key) for row in checks if getattr(row, key) is not None}
+            if len(values) > 1:
+                notes.append(f"Sources disagree about the {label}. That figure has been withheld.")
+                issue = issue.model_copy(
+                    update={key: None, "sources": {k: s for k, s in issue.sources.items() if k != key}}
+                )
+        cache_key = filing_key(public)
+        filing = self.saved_filings.get(cache_key)
+        if self.filings:
+            refreshed = self.fetch(
+                "SEBI RHP", lambda: load_filing(self.agent, self.http, public, docs, self.refresh), notes
+            )
+            filing = refreshed or filing
+            if filing:
+                self.saved_filings[cache_key] = filing
+        if filing:
+            if filing.board == "SME":
+                raise ExcludedOffer(public.name)
+            docs["SEBI RHP"] = filing.source.url
+            if not filing.board:
+                notes.append(
+                    "The SEBI cover did not confirm mainboard listing. Annual figures were withheld."
+                )
+            elif len(filing.years) < 3:
+                notes.append(
+                    "Some annual totals or dates could not be verified in the RHP. Review the linked PDF."
+                )
         if self.cross_check and public.symbol and public.status(self.today) == "Open":
             snapshot = self.fetch(
                 "Subscription",
@@ -381,7 +483,7 @@ class Desk:
             if snapshot:
                 observations.extend(published_snapshot(public, snapshot))
         try:
-            record_profile(self.agent.cache, issue, observations, utc_now())
+            record_profile(self.agent.cache, issue, observations, utc_now(), filing)
         except (sqlite3.Error, ValueError, OSError):
             notes.append("Could not store the pre-close observation.")
         return issue, extra, docs, observations, notes
@@ -401,7 +503,31 @@ class Desk:
             docs = {**docs, "rhp": selected.rhp_url}
         if selected.issue_price_inr or selected.price_band_max_inr:
             self.load_history()
-        inputs = Evidence(evidence.years, evidence.peers, evidence.allocations, obs + evidence.observations)
-        return calculate(
+        filing = self.saved_filings.get(filing_key(public)) if public else None
+        years, peers = list(evidence.years), list(evidence.peers)
+        if filing and filing.board == "Mainboard":
+            manual = {(y.period_end, y.basis) for y in years if y.verified}
+            years.extend(y for y in filing.years if (y.period_end, y.basis) not in manual)
+            names = {identity(p.company) for p in peers}
+            peers.extend(p for p in filing.peers if identity(p.company) not in names)
+        inputs = Evidence(years, peers, evidence.allocations, obs + evidence.observations)
+        result = calculate(
             selected, [*self.history, *additional], inputs, self.rules, utc_now(), extra, docs, warnings
         )
+        result.filing = filing
+        result.context = self.context
+        if self.context:
+            result.risks.extend(self.context.risks())
+            if self.ml_enabled:
+                result.projection = self.context.forecast(result)
+                if result.projection:
+                    s = self.context.selected().scores
+                    if s.losses and not s.losses_identified:
+                        result.risks.append(
+                            f"The ML median missed all {s.losses} losing openings in testing."
+                        )
+                if not result.projection:
+                    result.warnings.append(
+                        "ML unavailable for this offer or past the bidding cutoff. Showing historical comparisons where possible."
+                    )
+        return result

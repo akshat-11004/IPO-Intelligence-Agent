@@ -21,7 +21,7 @@ def outcome(amount):
 
 
 def range_description(r, minimum):
-    prices = r.comparison.prices
+    prices = r.display.prices
     if not r.price:
         reason = "No issue price or upper price band is available."
         if not r.ipo.lot_size_shares:
@@ -108,6 +108,8 @@ def provenance(r):
     stale = r.now - timestamp > timedelta(hours=24)
     text = "Older snapshot" if stale else "Snapshot" if source.snapshot_at else "Recorded"
     count = f"{len(r.comparison.peers)} past IPOs" if r.price else "Comparison pending"
+    if r.projection:
+        count = "Market ML"
     return (
         f'<div class="footnote"><span>{count}</span>'
         f'<span class="{"old" if stale else ""}">{text} · {when(timestamp)}</span></div>'
@@ -117,7 +119,7 @@ def provenance(r):
 def scenarios(r, lots):
     pos = r.position(lots)
     result = f'<div class="scenario labels"><small>Scenario</small><small>Per share</small><small>For {lots} lot{"s" if lots != 1 else ""}</small></div>'
-    for label, price in zip(("Lower", "Middle", "Upper"), r.comparison.prices):
+    for label, price in zip(("Lower", "Middle", "Upper"), r.display.prices):
         amount = pos.pnl(price) if pos else None
         tone = "loss" if amount and amount < 0 else "gain" if amount else ""
         result += (
@@ -128,10 +130,45 @@ def scenarios(r, lots):
     return result
 
 
+def gross_range(r, minimum, lots):
+    """Show the total opening outcome across all allotted shares."""
+    if not r.display.prices:
+        title, reason = range_description(r, minimum)
+        return insight(title, reason, notice=True)
+    position = r.position(lots)
+    if not position:
+        return insight(
+            "Gross range unavailable",
+            "Shares per lot are missing. You can still check the opening prices per share.",
+            notice=True,
+        )
+
+    low, median, high = (position.pnl(price) for price in r.display.prices)
+    quantity = f"{lots:,} allotted lot{'s' if lots != 1 else ''} &middot; {position.shares * lots:,} shares"
+
+    def endpoint(amount):
+        tone = "gain" if amount > 0 else "loss" if amount < 0 else ""
+        return f'<strong class="{tone}">{outcome(amount)}</strong>'
+
+    bounds = endpoint(low)
+    if low != high:
+        bounds += f" <span>to</span> {endpoint(high)}"
+    note = "Some matches use share price alone." if "price-only" in r.display.basis else ""
+    if r.projection:
+        note = escape(r.projection.basis)
+    return (
+        '<div class="insight gross-range">'
+        "<b>Estimated gross profit or loss at listing</b>"
+        f"<div>{quantity}</div>"
+        f'<div class="gross-bounds">{bounds}</div>'
+        f"<div>Median &middot; {outcome(median)}</div>"
+        f"{'<small>' + note + '</small>' if note else ''}</div>"
+    )
+
+
 def card(r, minimum, exact):
-    title, explanation = range_description(r, minimum)
-    html = identity_header(r) + insight(title, explanation, not r.comparison.prices)
-    if exact and r.comparison.prices:
+    html = identity_header(r) + gross_range(r, minimum, 1)
+    if exact and r.display.prices:
         html += scenarios(r, 1)
     st.markdown(html + provenance(r), unsafe_allow_html=True)
 
@@ -139,7 +176,7 @@ def card(r, minimum, exact):
 def dashboard(records, report, minimum, navigate, details_page):
     st.header("Open and upcoming IPOs")
     st.caption(
-        "Each range shows the middle half of past opening returns before charges. Your IPO could open higher or lower."
+        "Estimates assume you sell one allotted lot at the listing open, before fees and taxes. The range uses lower and upper quartiles. Actual gains or losses can fall outside this range."
     )
     if not records:
         st.info("No open or upcoming IPOs found. You can add an IPO below to try your own scenario.")
@@ -153,10 +190,10 @@ def dashboard(records, report, minimum, navigate, details_page):
         )
         exact = st.toggle(
             "Show opening prices and lot outcomes",
-            help="Compare three historical scenarios for one allotted lot, before taxes and charges.",
+            help="Compare three opening scenarios for one allotted lot, before taxes and charges.",
         )
     if exact:
-        st.caption("Each card shows one allotted lot before charges and taxes. Middle means the median.")
+        st.caption("The middle row shows the median opening scenario.")
 
     today = utc_now().astimezone(INDIA).date()
     keys = [k for k, x in records.items() if group == "All" or x.status(today) == group]
@@ -165,6 +202,8 @@ def dashboard(records, report, minimum, navigate, details_page):
     for start in range(0, len(keys), 2):
         for col, key in zip(st.columns(2), keys[start : start + 2]):
             r = report(key)
+            if r is None:
+                continue
             with col, st.container(key="offer_" + key):
                 card(r, minimum, exact)
                 if r.warnings:

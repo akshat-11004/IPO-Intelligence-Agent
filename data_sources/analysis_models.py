@@ -5,11 +5,10 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 from data_sources.models import INDIA, Source
 
-
 PositiveFloat = Annotated[FiniteFloat, Field(gt=0)]
 NonnegativeFloat = Annotated[FiniteFloat, Field(ge=0)]
 MoneyUnit = Literal["INR", "INR lakh", "INR million", "INR crore"]
-Basis = Literal["Consolidated", "Standalone"]
+Basis = Literal["Consolidated", "Standalone", "Restated as filed"]
 SubscriptionKind = Literal["Ongoing", "Final", "Unconfirmed"]
 UNIT_TO_CRORE = {"INR": 0.0000001, "INR lakh": 0.01, "INR million": 0.1, "INR crore": 1}
 CATEGORIES = ("qib", "nii", "retail", "overall")
