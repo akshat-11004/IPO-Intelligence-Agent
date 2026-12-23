@@ -2,8 +2,10 @@ import re
 
 import streamlit as st
 
+from agents.loss_agent import probability, study
 from agents.opening_agent import daily_stage, stamp
 from agents.opening_chat import ask, rupees, when
+from ml.issuer_features import ISSUER, report_features
 from ui.opening_inputs import evidence_inputs
 from ui.opening_summary import (
     financial_description,
@@ -133,6 +135,21 @@ def details(key, r, evidence, desk, client):
 
     x = r.ipo
     st.subheader("What to check")
+    results = study()
+    if results:
+        with st.expander("Loss risk and data coverage"):
+            inputs = report_features(r)
+            available = sum(k in inputs for k in ISSUER)
+            st.write(f"{available} of {len(ISSUER)} company and news indicators available")
+            chance = probability(r, results)
+            if chance is None:
+                st.caption(
+                    "No validated loss probability available for this offer. The lower end of the range is not a loss limit."
+                )
+            else:
+                st.metric("Estimated probability of opening below issue price", f"{chance:.0%}")
+            for risk in r.risks:
+                st.write(risk)
     with st.expander("How the range works"):
         if r.display.returns:
             lo, mid, hi = r.display.returns

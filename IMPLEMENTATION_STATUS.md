@@ -2,6 +2,14 @@
 
 Updated 23 December 2026. This replaces the previous roadmap for the active app. [Previous implementation history](archive/IMPLEMENTATION_STATUS.md) and [previous setup](archive/README.md) remain available.
 
+## 23 December 2026 loss detection study
+
+The [loss study](README.md#testing-loss-detection) matched 508 public schedules. Of 51 issue disclosures checked, 36 contained dated bidding data and 34 matched labelled outcomes. All 34 were in the final period. None contributed to model selection or training. The frozen model used recent IPO statistics, bid duration and closing weekday. Earlier verified financial, peer, anchor and news histories were insufficient. The app now captures available public features prospectively.
+
+The chronological groups had 194 training, 65 calibration, 59 selection and 187 test observations after boundary exclusions. Logistic regression, random forest, XGBoost, LightGBM and CatBoost ran. LightGBM won selection by Brier score. From 1 August 2025 through 11 December 2026 it detected 7 of 41 losses and produced 37 false alarms. Recall was 17.1%, precision 15.9%, accuracy 62.0% and balanced accuracy 45.9%. The Brier score of 0.17246 was worse than the constant baseline of 0.17197. The separate quantile study had 14.64 percentage points of mean absolute error and 50.8% interval coverage.
+
+No model was promoted. The probability gate remains closed. The existing estimates are unchanged. Files remain local. Python 3.11 passed 183 tests. Streamlit AppTest verified the study and the unavailable probability state. The stored audit reproduced the loss and false alarm counts.
+
 ## 23 December 2026 market model and backtest
 
 The optional market model is available in the existing dashboard, details, lot calculation and chat. The default remains the issuer-specific comparison. See [market data setup and reproducible training](README.md#market-conditions-and-model-results).

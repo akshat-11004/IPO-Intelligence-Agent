@@ -135,7 +135,7 @@ class Disclosure(BaseModel):
     anchor_shares: int | None = Field(None, gt=0)
 
 
-def disclosure(http, slug, issue):
+def disclosure(http, slug, issue, *, as_of=None):
     if not valid_slug(slug):
         raise ValueError("Invalid issue")
     url = f"https://ipos.markets/data/issue/{slug}.json"
@@ -180,7 +180,7 @@ def disclosure(http, slug, issue):
                 continue
             stamp = TypeAdapter(AwareDatetime).validate_python(snap["as_of"])
             day = stamp.astimezone(INDIA).date()
-            if not issue.open_date <= day <= issue.close_date or stamp > now:
+            if not issue.open_date <= day <= issue.close_date or stamp > now or (as_of and stamp > as_of):
                 continue
             fields = {}
             for name, entry in snap["categories"].items():

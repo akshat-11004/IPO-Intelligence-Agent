@@ -87,6 +87,23 @@ The command trains three regularized quantile regressions per variant, for the 2
 
 The audit rows are in models/opening_market.audit.json. The app loads only fitted coefficients and aggregate metrics from models/opening_market.json. Both are local and ignored by Git. A fresh deployment needs its own permitted model file in IPO_MODEL_DIR or defaults to comparable IPOs. The fitted model expires 120 days after the latest known training outcome. No training runs during Streamlit requests.
 
+## Testing loss detection
+
+Open **Market conditions and model results** to see the selection table and final loss test. **IPO Details** includes **Loss risk and data coverage**. An available indicator count describes evidence coverage. It does not measure certainty about profit.
+
+To reproduce locally, install requirements-dev.txt and use the existing point-in-time dataset, ipo_master.csv and ipos-markets.json schedule checkpoint under data/historical. The collector reuses [ipos.markets](https://ipos.markets/data) and checks mainboard issues closing from September 2026 onward in that checkpoint. Update the schedule checkpoint and dataset before adding later listings.
+
+    .\.venv\Scripts\python.exe -m ml.collect_demand
+    .\.venv\Scripts\python.exe -m ml.loss_study
+
+The collector retains the latest dated snapshot per bidding day at or before 14:00 IST on the final day. These are reconstructed public events using provider observation times. The original retrieval timestamp is retained. Final summaries and undated financials are excluded. Opening the app during bidding also saves public company indicators when available. Session corrections, private news and broker quotes stay outside this archive.
+
+The study targets strictly negative opening returns. It splits unique decision dates at 45%, 58% and 70%, removing outcomes unavailable at each boundary. It fits on the first group, calibrates on the next group, selects by lowest Brier score on the third and reports performance on the last group. Lower Brier scores indicate better probability estimates. Each alert threshold maximizes validation balanced accuracy. Separate quantile regressions test lower, median and upper opening returns. The last dates overlap earlier market research, so prospective validation remains important.
+
+Training requires at least 40 observed values and 25% coverage for a feature. The loss probability gate also requires an issuer or news feature, at least ten losses in each evaluation period, loss recall of 60%, balanced accuracy of 55%, calibration error at most eight percentage points and a better Brier score than the training loss rate on both periods. An eligible model requires the training dependencies locally, current inputs and a verified signed artifact. The default comparable IPO calculation remains independent.
+
+Local outputs under models include loss_results.json, loss_audit.json, issuer_evidence.json and the signed opening_loss study. Keep these local. The current loss study failed the release criteria.
+
 ## How the range works
 
 The dashboard shows the estimated gross profit or loss at the listing open for one allotted lot. In **IPO Details**, change **Allotted lots** to see the combined result across all those shares. The lower and upper estimates are the 25th and 75th percentiles of historical opening scenarios. The median is the middle outcome. These amounts assume sale at the opening price before fees and taxes. Actual sale prices can differ.

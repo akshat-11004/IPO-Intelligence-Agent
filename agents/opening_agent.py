@@ -33,6 +33,7 @@ from data_sources.opening_provider import (
 )
 from data_sources.rhp_statements import Filing
 from data_sources.sebi import filing_key
+from ml.issuer_features import report_features
 from services.demand import SubscriptionResult, analyse_subscription, issue_price
 from services.fundamentals import (
     FinancialResult,
@@ -208,12 +209,13 @@ class PublicProfile(BaseModel):
     industry: str | None
     qib: float | None = Field(ge=0, allow_inf_nan=False)
     source: str
+    inputs: dict[str, float] = Field(default_factory=dict)
     profitable: bool | None = None
     growth: float | None = None
     pe: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
-def record_profile(cache, issue, observations, now, filing=None):
+def record_profile(cache, issue, observations, now, filing=None, inputs=None):
     if not issue.listing_date or not issue.close_date or not issue.open_date:
         return
     cutoff = datetime.combine(issue.close_date, time(14), INDIA)
@@ -255,6 +257,7 @@ def record_profile(cache, issue, observations, now, filing=None):
         name=issue.name,
         listed=issue.listing_date,
         published=now,
+        inputs=inputs or {},
         decision=cutoff,
         sector=known("sector"),
         industry=known("industry"),
@@ -263,7 +266,7 @@ def record_profile(cache, issue, observations, now, filing=None):
         + (f" + {filing.source.url}#page={latest.year.source.page}" if metrics else ""),
         **metrics,
     )
-    if not (metrics or profile.sector or profile.industry or qib is not None):
+    if not (inputs or metrics or profile.sector or profile.industry or qib is not None):
         return
     key = f"opening:profile:{identity(issue.name)}:{issue.listing_date}"
     old = cache.get(key)
@@ -483,7 +486,19 @@ class Desk:
             if snapshot:
                 observations.extend(published_snapshot(public, snapshot))
         try:
-            record_profile(self.agent.cache, issue, observations, utc_now(), filing)
+            now = utc_now()
+            public_inputs = Evidence(
+                years=filing.years if filing else [],
+                peers=filing.peers if filing else [],
+                observations=observations,
+            )
+            public_report = calculate(issue, [], public_inputs, self.rules, now, extra)
+            public_report.context = (
+                self.context
+                if self.context and self.context.news and self.context.news.source == "GDELT"
+                else None
+            )
+            record_profile(self.agent.cache, issue, observations, now, filing, report_features(public_report))
         except (sqlite3.Error, ValueError, OSError):
             notes.append("Could not store the pre-close observation.")
         return issue, extra, docs, observations, notes

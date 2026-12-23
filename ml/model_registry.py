@@ -57,7 +57,7 @@ class ModelRegistry:
         return secret
 
     def save(self, target, metadata, model):
-        if target not in TARGETS or metadata.get("target") != target:
+        if target not in (*TARGETS, "opening_loss") or metadata.get("target") != target:
             raise ValueError("Unknown model target")
         payload = b""
         if model is not None:
@@ -80,7 +80,7 @@ class ModelRegistry:
         return manifest
 
     def manifest(self, target, version=None, pointer="production"):
-        if target not in TARGETS:
+        if target not in (*TARGETS, "opening_loss"):
             raise ValueError("Unknown model target")
         if version is None:
             version = (self.root / target / pointer).read_text().strip()

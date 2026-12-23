@@ -4,6 +4,7 @@ import os
 
 import streamlit as st
 
+from agents.loss_agent import study
 from agents.market_agent import load_context
 from agents.opening_chat import when
 from data_sources.analysis_models import MarketClose
@@ -19,6 +20,47 @@ def setting(name):
         return st.secrets.get(name)
     except (FileNotFoundError, KeyError):
         return None
+
+
+def loss_results():
+    data = study()
+    if not data:
+        return
+    result = data["test"]
+    st.markdown("**Separate loss detection test**")
+    st.write(
+        f"{data['winner']} flagged {result['caught']} of {result['losses']} losses over {result['n']} IPOs. It also raised {result['false_alarms']} false alarms."
+    )
+    st.caption(
+        f"Loss recall {result['recall']:.1%} | precision {result['precision']:.1%} | accuracy {result['accuracy']:.1%} | balanced accuracy {result['balanced']:.1%}. Break-even counts as no loss."
+    )
+    st.caption(
+        f"Brier score {result['brier']:.3f} vs {result['baseline']:.3f} for the training loss rate. Lower is better. Calibration error {result['ece']:.1%}."
+    )
+    if not data["eligible"]:
+        st.info(
+            "Loss probability withheld. The study needs enough pre-bid company evidence and must pass calibration and loss-detection checks."
+        )
+    st.caption("Model selection period only. The final test above was reserved for the selected classifier.")
+    st.dataframe(
+        [
+            {
+                "Classifier": name,
+                "Brier score": round(s["brier"], 3),
+                "Loss recall": f"{s['recall']:.1%}",
+                "Precision": f"{s['precision']:.1%}",
+            }
+            for name, s in data["validation"].items()
+        ],
+        hide_index=True,
+    )
+    st.caption("Training inputs - " + ", ".join(k.replace("_", " ") for k in data["fields"]))
+    st.caption(
+        f"Test decisions from {data['start'][:10]} to {data['end'][:10]}. The separate quantile model had {data['quantiles']['mae']:.2f} percentage points of mean absolute error and {data['quantiles']['coverage']:.1%} range coverage."
+    )
+    st.caption(
+        f"Historical coverage | {data['coverage']['qib_log']} dated institutional readings | {data['coverage']['revenue_growth']} revenue growth records."
+    )
 
 
 def market_panel(desk):
@@ -150,6 +192,7 @@ def market_panel(desk):
         )
         for warning in ctx.warnings:
             st.caption(warning)
+        loss_results()
         st.markdown("**Walk-forward backtest**")
         if not ctx.bundle:
             st.info(
